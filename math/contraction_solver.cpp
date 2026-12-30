@@ -1508,7 +1508,11 @@ SolverResult solve(const Csr_matrix& A, const std::vector<double>& b, const Cont
     r.assign(n, 0.0);
     solveWithFactors(A, plan, F, b, x);
 
-    if (const char* sm = std::getenv("TREESPICE_SOLVER"); sm && std::strcmp(sm, "gmres_ir") == 0) {
+    static const bool useGmresIr = [] {
+        const char* sm = std::getenv("TREESPICE_SOLVER");
+        return sm && std::strcmp(sm, "gmres_ir") == 0;
+    }();
+    if (useGmresIr) {
         acutesim::GmresIROptions go;
         go.useEquilibration = false;  // F factors A directly
         go.useFp32Krylov = true;
