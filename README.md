@@ -56,6 +56,11 @@ cmake --install build --prefix ~/treespice   # bin/treespice, lib/libacutesim_en
 
 Public API: `engine_api/` (`ISimulationEngine`, `SimulationSession`).
 
+## Documentation
+
+- [Graduate Solver Course (Math & Code Deep-Dive)](docs/graduate-solver-course.md)
+- [Datasets & OSDI Model Setup](docs/datasets.md)
+
 ## Layout
 
 `math/` solvers and numerics · `solvers/` analyses · `physics/` device models · `netlist/` parser ·
