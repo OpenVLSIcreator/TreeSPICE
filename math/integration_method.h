@@ -21,6 +21,9 @@ enum class IntegrationType {
 // Abstract Base Class for Integration Strategies.
 
 class IIntegrationMethod {
+protected:
+    IntegrationType type_ = IntegrationType::TRAPEZOIDAL;
+    explicit IIntegrationMethod(IntegrationType t) : type_(t) {}
 public:
     virtual ~IIntegrationMethod() = default;
 
@@ -37,7 +40,7 @@ public:
 
     virtual double predict(const std::vector<double>& v_hist) = 0;
         
-    virtual IntegrationType getType() const = 0;
+    IntegrationType getType() const { return type_; }
 
     // The last accepted step: variable-step Gear 2 weighs the older history by it (0: none yet, then Gear 2 is
     // backward Euler, as ngspice's order 1 start).
@@ -48,20 +51,15 @@ public:
     // parabola through the three points (ngspice NIcomCof, order 2, at variable step). Affine in q with slope
     // coef(h), so a linear element's companion source is rate(0, ...).
     template <class T> T rate(const T &q, double q1, double q2, double i1, double h) const {
-        switch (getType()) {
-        case IntegrationType::TRAPEZOIDAL: return (2.0 / h) * (q - q1) - i1;
-        case IntegrationType::GEAR_2:
-            if (hPrev > 0.0) return coef(h) * q - (h + hPrev) / (h * hPrev) * q1 + h / (hPrev * (h + hPrev)) * q2;
-            [[fallthrough]];
-        default: return (q - q1) / h;
-        }
+        if (type_ == IntegrationType::TRAPEZOIDAL) return (2.0 / h) * (q - q1) - i1;
+        if (type_ == IntegrationType::GEAR_2 && hPrev > 0.0)
+            return coef(h) * q - (h + hPrev) / (h * hPrev) * q1 + h / (hPrev * (h + hPrev)) * q2;
+        return (q - q1) / h;
     }
     double coef(double h) const {
-        switch (getType()) {
-        case IntegrationType::TRAPEZOIDAL: return 2.0 / h;
-        case IntegrationType::GEAR_2: return hPrev > 0.0 ? 1.0 / h + 1.0 / (h + hPrev) : 1.0 / h;
-        default: return 1.0 / h;
-        }
+        if (type_ == IntegrationType::TRAPEZOIDAL) return 2.0 / h;
+        if (type_ == IntegrationType::GEAR_2 && hPrev > 0.0) return 1.0 / h + 1.0 / (h + hPrev);
+        return 1.0 / h;
     }
 };
 
@@ -71,7 +69,7 @@ public:
 
 class TrapezoidalIntegration : public IIntegrationMethod {
 public:
-    IntegrationType getType() const override { return IntegrationType::TRAPEZOIDAL; }
+    TrapezoidalIntegration() : IIntegrationMethod(IntegrationType::TRAPEZOIDAL) {}
 
     void stampCapacitor(int nodeI, int nodeJ, double C, double timeStep,
                         const std::vector<double>& v_hist, const std::vector<double>& i_hist,
@@ -107,7 +105,7 @@ public:
 
 class Gear1Integration : public IIntegrationMethod {
 public:
-    IntegrationType getType() const override { return IntegrationType::GEAR_1_EULER; }
+    Gear1Integration() : IIntegrationMethod(IntegrationType::GEAR_1_EULER) {}
 
     void stampCapacitor(int nodeI, int nodeJ, double C, double timeStep,
                         const std::vector<double>& v_hist, const std::vector<double>& i_hist,
@@ -141,7 +139,7 @@ public:
 
 class Gear2Integration : public IIntegrationMethod {
 public:
-    IntegrationType getType() const override { return IntegrationType::GEAR_2; }
+    Gear2Integration() : IIntegrationMethod(IntegrationType::GEAR_2) {}
 
     void stampCapacitor(int nodeI, int nodeJ, double C, double timeStep,
                         const std::vector<double>& v_hist, const std::vector<double>& i_hist,

@@ -50,7 +50,7 @@ struct LTEResult {
 
 class LTEController {
 public:
-    explicit LTEController(double tolerance = 1e-4, double trtol = 7.0)
+    explicit LTEController(double tolerance = 5e-4, double trtol = 7.0)
         : tolerance_(tolerance), trtol_(trtol) {}
 
     /**
@@ -104,18 +104,20 @@ public:
         const double t2 = t1 - stepHistory_[0];
         const double t3 = (stepHistory_.size() > 1) ? t2 - stepHistory_[1] : t2;
 
-        // y0 = value now, h[0..2] = previous accepted values (most recent first)
+        // y0 = value now, h[0..2] = previous accepted values (most recent first),
+        // normalized by relative voltage scale max(1.0, |y0|, |h[0]|) as SPICE3 RELTOL.
         auto lteOf = [&](double y0, const auto& h) -> double {
             if (std::size(h) < needSteps + 1) return 0.0;
+            const double scale = std::max({1.0, std::abs(y0), std::abs(h[0])});
             double d01 = (y0 - h[0]) / (t0 - t1);
             double d12 = (h[0] - h[1]) / (t1 - t2);
             double d012 = (d01 - d12) / (t0 - t2);
-            if (firstOrder) return dt * dt * std::abs(d012);
+            if (firstOrder) return (dt * dt * std::abs(d012)) / scale;
             double d23 = (h[1] - h[2]) / (t2 - t3);
             double d123 = (d12 - d23) / (t1 - t3);
             double d0123 = (d012 - d123) / (t0 - t3);
             double coeff = (method == IntegrationType::GEAR_2) ? (4.0 / 3.0) : 0.5;
-            return coeff * dt * dt * dt * std::abs(d0123);
+            return (coeff * dt * dt * dt * std::abs(d0123)) / scale;
         };
 
         auto getV = [&](int nodeIdx) -> double {
@@ -150,11 +152,16 @@ public:
             }
             for (size_t i = 0; i < blk.mosfets.size() && i < st.mosfetState.size(); ++i) {
                 const auto& m = blk.mosfets[i];
-                const auto p = mos1Params(m);
-                if (!p.caps) continue;  // no charge, no history
+                const auto& mc = m.card;
+                if (!mc.resolved) continue;
+                const bool hasCaps = mc.tox > 0.0 || mc.cgso > 0.0 || mc.cgdo > 0.0 || mc.cgbo > 0.0 ||
+                                     mc.cbd > 0.0 || mc.cbs > 0.0 || (mc.cj > 0.0 && (m.geo.ad > 0.0 || m.geo.as > 0.0)) ||
+                                     (mc.cjsw > 0.0 && (m.geo.pd > 0.0 || m.geo.ps > 0.0));
+                if (!hasCaps) continue;  // no charge, no history
+                const double polarity = mc.pmos ? -1.0 : 1.0;
                 const auto& vh = st.mosfetState[i].v;
                 const auto br = mos1_branches(getV(mapNode(m.drain)), getV(mapNode(m.gate)),
-                                              getV(mapNode(m.source)), getV(mapNode(m.body)), p.polarity);
+                                              getV(mapNode(m.source)), getV(mapNode(m.body)), polarity);
                 for (int k = 0; k < 5; ++k) {
                     const double hist[3] = {vh[0][k], vh[1][k], vh[2][k]};
                     const double lte_v = lteOf(br[k], hist);
@@ -200,11 +207,11 @@ public:
 
             // Optimal timestep: dt_new = dt * (tol/LTE)^(1/(p+1))
             // p = 1 for BE (exponent 1/2), 2 for Trap/Gear2 (exponent 1/3)
-            // Apply safety margin of 0.8 to avoid re-rejection
+            // Apply SPICE3 safety margin of 0.9 to avoid re-rejection
             double ratio = std::pow(result.safetyFactor, firstOrder ? 0.5 : 1.0 / 3.0);
             ratio = std::min(ratio, 2.0);   // cap growth at 2× per step
             ratio = std::max(ratio, 0.1);   // prevent collapse to zero
-            result.suggestedDt = dt * ratio * 0.8;
+            result.suggestedDt = dt * ratio * 0.9;
         }
 
         return result;
@@ -228,8 +235,8 @@ public:
         // SPICE3-style limits:
         //   - Never grow more than 2× per step
         //   - Never shrink below 0.125× per step
-        //   - Apply 0.8 safety factor
-        scale = std::clamp(scale * 0.8, 0.125, 2.0);
+        //   - Apply 0.9 safety factor (matching SPICE3/ngspice)
+        scale = std::clamp(scale * 0.9, 0.125, 2.0);
 
         return currentDt * scale;
     }

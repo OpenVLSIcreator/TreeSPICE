@@ -624,8 +624,9 @@ void CircuitSim::updateReactiveHistory(TensorNetlist &netlist, const std::vector
   };
   update(netlist.globalBlock, netlist.globalState, [](int n) { return n; });
   // MOSFET charges: the state mosCurrents() integrated at v (netlist is non-const here)
-  forEachMosfet(netlist, [&](const Mosfet &m, const std::array<int, 4> &n, const BlockState::DeviceCharge *st) {
-    if (st) mosCurrents<double>({getV(n[0]), getV(n[1]), getV(n[2]), getV(n[3])}, mos1Params(m, gmin_), st, h,
+  forEachMosfetWithParams(netlist, [&](const Mosfet &, const std::array<int, 4> &n,
+                                       const BlockState::DeviceCharge *st, const Mos1Params<double> &p) {
+    if (st) mosCurrents<double>({getV(n[0]), getV(n[1]), getV(n[2]), getV(n[3])}, p, st, h,
                                 const_cast<BlockState::DeviceCharge *>(st));
   });
   acceptSwitches(netlist);
@@ -970,6 +971,16 @@ void CircuitSim::startTransient(TensorNetlist &netlist, const std::vector<double
 
 std::string CircuitSim::advanceTo(TensorNetlist &netlist, double stop,
                                   const std::function<bool(const SolverStep &)> &onPoint) {
+  struct MosParamsGuard {
+    std::vector<Mos1Params<double>> &cache;
+    bool &active;
+    ~MosParamsGuard() { active = false; }
+  } mosGuard{mosParamsCache_, mosParamsCacheActive_};
+  mosParamsCache_.clear();
+  forEachMosfet(netlist, [&](const Mosfet &m, const std::array<int, 4> &, const BlockState::DeviceCharge *) {
+    mosParamsCache_.push_back(mos1Params(m, gmin_));
+  });
+  mosParamsCacheActive_ = true;
   auto &[step, dtMin, endTol, hMax, h, t, landedOnCorner, lastCorner, tinySteps, accepted, corners] = tran_;
   // A corner (or digital event) this close counts as reached, as ngspice's CKTminBreak (5e-5 maxStep): an adc_bridge
   // crossing and an event a delay after an earlier one landed 5e-19 s apart, a step below stepTransient's floor.
@@ -1045,7 +1056,7 @@ std::string CircuitSim::advanceTo(TensorNetlist &netlist, double stop,
     ++accepted;
     if (onPoint && !onPoint(s)) return "Cancelled.";
     const double hKept = h;
-    h = std::min(hMax, taken * 2.0);
+    h = std::min(hMax, nextStepHint_ > 0.0 ? std::min(nextStepHint_, taken * 2.0) : taken * 2.0);
     if (tickEnd && !toCorner) h = std::max(h, hKept);  // a clipped tick says nothing about the step size
     // After a corner, as ngspice dctran: at most 0.1 * min(the step that was intended
     // before it was clipped to the corner, the gap to the next corner). A source jump (a
@@ -3623,9 +3634,8 @@ bool CircuitSim::coldStartSweep(TensorNetlist &netlist, double totalTime,
 
       std::vector<double> v_new = std::move(subResult.solution);
 
-      double kcl_error = kclExcess(netlist, v_new, A, dt_sub, t0 + dt_sub * (k + 1));
-      if (checkConvergence(v_new, nrEstimate, kcl_error,
-                           abstol_)) {
+      if (voltagesConverged(v_new, nrEstimate) &&
+          kclExcess(netlist, v_new, A, dt_sub, t0 + dt_sub * (k + 1)) <= abstol_) {
         nrEstimate = std::move(v_new);
         nrConverged = true;
         break;
@@ -3724,6 +3734,8 @@ SolverStep CircuitSim::stepTransient(TensorNetlist &netlist, double timeStep,
   // populate them.
 
   if (!isFirstTransientStepHandled) {
+    if (!netlist.instances.empty()) scheduler.schedule(netlist);
+    else scheduler.jobs.clear();
     while (attempt < MAX_ATTEMPTS) {
       // each attempt starts from the accepted switch states
       forEachSwitch(netlist, [&](const SwitchRef &w, const std::array<int, 2> &) { *w.on = *w.prev; });
@@ -3749,7 +3761,6 @@ SolverStep CircuitSim::stepTransient(TensorNetlist &netlist, double timeStep,
       bool nrConverged = false;
       syncJunctionLimits(netlist, nrEstimate);  // limit relative to this step's start
       for (int iteration = 0; iteration < nrLimit(); ++iteration) {
-        scheduler.schedule(netlist);
         matrixBuilder.clear();
         matrixBuilder.setDimensions(nTot, nTot);
         rhsVector.assign(nTot, 0.0);
@@ -3762,25 +3773,23 @@ SolverStep CircuitSim::stepTransient(TensorNetlist &netlist, double timeStep,
         // (no node-to-ground gmin in transient: junction GMIN in the device
         // models keeps floating junction nodes referenced, like ngspice)
 
-        Csr_matrix A;
         bool patternValid = false;
         if (cachedPattern_ && cachedPattern_->rows == nTot)
-          A = matrixBuilder.assembleFast(*cachedPattern_, &patternValid);
+          matrixBuilder.assembleFastInto(*cachedPattern_, cachedMatrix_, cachedMatrixPatId_, &patternValid);
         if (!patternValid) {
           cachedPattern_ =
-              std::make_unique<CachedCsrPattern>(matrixBuilder.buildPattern(&A));
+              std::make_unique<CachedCsrPattern>(matrixBuilder.buildPattern(&cachedMatrix_));
+          cachedMatrixPatId_ = cachedPattern_->id;
           prevVoltages_.clear();
         }
 
-        lastResult = solveLinear(A, rhsVector, kNewtonRefine);
+        lastResult = solveLinear(cachedMatrix_, rhsVector, kNewtonRefine);
         if (!lastResult.converged) break;  // singular: a failed attempt (the step halves)
 
         std::vector<double> v_new = std::move(lastResult.solution);
 
-        double kcl_error =
-            kclExcess(netlist, v_new, A, actualTimeStep, currentTime + actualTimeStep);
-        if (checkConvergence(v_new, nrEstimate, kcl_error,
-                             abstol_)) {
+        if (voltagesConverged(v_new, nrEstimate) &&
+            kclExcess(netlist, v_new, cachedMatrix_, actualTimeStep, currentTime + actualTimeStep) <= abstol_) {
           nrEstimate = std::move(v_new);
           nrConverged = true;
           break;
@@ -3845,10 +3854,9 @@ SolverStep CircuitSim::stepTransient(TensorNetlist &netlist, double timeStep,
 
       // Original arbiter stability analysis (energy monitor, Lyapunov check)
       // The arbiter tracks node voltages only (it re-initialises on a size change)
+      arbiterV_.assign(nrEstimate.begin(), nrEstimate.begin() + netlist.numGlobalNodes);
       int suggestion = arbiter.analyzeStability(
-          netlist,
-          std::vector<double>(nrEstimate.begin(), nrEstimate.begin() + netlist.numGlobalNodes),
-          actualTimeStep, next_dt_suggestion);
+          netlist, arbiterV_, actualTimeStep, next_dt_suggestion);
 
       if (suggestion == 1 && !replaySteps_) {
         actualTimeStep *= 0.5;
@@ -3856,10 +3864,11 @@ SolverStep CircuitSim::stepTransient(TensorNetlist &netlist, double timeStep,
         continue;
       }
 
-      // Use LTE-based timestep suggestion if it's more conservative
+      // Use LTE-based timestep suggestion; grow when LTE allows (up to 2x), shrink when tight
       double lte_dt =
           lteController_.suggestTimestep(actualTimeStep, lteResult.maxLTE,
                                          lteTolerance_, integrator->getType());
+      nextStepHint_ = lte_dt;
       if (lte_dt < next_dt_suggestion) {
         next_dt_suggestion = lte_dt;
       }
@@ -3870,6 +3879,7 @@ SolverStep CircuitSim::stepTransient(TensorNetlist &netlist, double timeStep,
       break;
     }
   } // end if (!isFirstTransientStepHandled)
+  if (isFirstTransientStepHandled) nextStepHint_ = timeStep * 2.0;
 
   // Hang Protection: Detect if timeStep has underflowed
   if (timeStep < 1e-18) {

@@ -484,6 +484,91 @@ inline T depletion_charge(T v, P cz, P m, P pb, P fc)
     return q0 + dv * (c0 + 0.5 * c1 * dv);
 }
 
+// Depletion charge and its exact derivative C = dq/dv (ngspice f2/f3/f4).
+inline std::pair<double, double> depletion_charge_and_cap(double v, double cz, double m, double pb, double fc)
+{
+    if (cz == 0.0) return {0.0, 0.0};
+    const double v0 = fc * pb, a0 = 1.0 - fc;
+    const bool m1 = std::abs(1.0 - m) < 1e-8;
+    if (v < v0) {
+        const double arg = 1.0 - v / pb;
+        const double la = std::log(arg);
+        const double q = m1 ? -pb * cz * la : pb * cz * (1.0 - std::exp((1.0 - m) * la)) / (1.0 - m);
+        const double c = cz * std::exp(-m * la);
+        return {q, c};
+    }
+    const double la0 = std::log(a0);
+    const double c0 = cz * std::exp(-m * la0), c1 = c0 * m / (pb * a0);
+    const double q0 = m1 ? -pb * cz * la0 : pb * cz * (1.0 - std::exp((1.0 - m) * la0)) / (1.0 - m);
+    const double dv = v - v0;
+    return {q0 + dv * (c0 + 0.5 * c1 * dv), c0 + c1 * dv};
+}
+
+// Analytic Meyer gate half-capacitances {gs, gd, gb} and their partial derivatives
+// with respect to (vgs, vgd, von, vdsat): d[k] = {dh_k/dvgs, dh_k/dvgd, dh_k/dvon, dh_k/dvdsat}.
+struct MeyerEval {
+    double h[3] = {0.0, 0.0, 0.0};
+    double d[3][4] = {};  // [cap 0..2][0:vgs, 1:vgd, 2:von, 3:vdsat]
+};
+inline MeyerEval mos1_meyer_eval(double vgs, double vgd, double von, double vdsat, double phi, double cox)
+{
+    MeyerEval r;
+    if (cox == 0.0) return r;
+    const double vgst = vgs - von, vds = vgs - vgd;
+    const bool clampedVdsat = (vdsat < 0.025);
+    if (clampedVdsat) vdsat = 0.025;
+    if (vgst <= -phi) {
+        r.h[2] = cox * 0.5;
+        return r;
+    }
+    if (vgst <= -phi * 0.5) {
+        const double k = -cox / (2.0 * phi);
+        r.h[2] = k * vgst;
+        r.d[2][0] = k;
+        r.d[2][2] = -k;
+        return r;
+    }
+    double full = cox / 3.0, dfull_dvgst = 0.0;
+    if (vgst <= 0.0) {
+        const double kf = cox / (1.5 * phi);
+        full = kf * vgst + cox / 3.0;
+        dfull_dvgst = kf;
+        const double kg = -cox / (2.0 * phi);
+        r.h[2] = kg * vgst;
+        r.d[2][0] = kg;
+        r.d[2][2] = -kg;
+    }
+    if (vds >= vdsat) {
+        r.h[0] = full;
+        r.d[0][0] = dfull_dvgst;
+        r.d[0][2] = -dfull_dvgst;
+        return r;
+    }
+    const double vddif = 2.0 * vdsat - vds, vddif1 = vdsat - vds;
+    const double inv = 1.0 / vddif, inv2 = inv * inv, inv3 = inv2 * inv;
+    const double f0 = 1.0 - vddif1 * vddif1 * inv2;
+    const double f1 = 1.0 - vdsat * vdsat * inv2;
+    // df0/dvds = 2*vddif1*vdsat / vddif^3, df0/dvdsat = -2*vddif1*vds / vddif^3
+    const double df0_dvds = (2.0 * vddif1 * vdsat) * inv3;
+    const double df0_dvdsat = clampedVdsat ? 0.0 : (-2.0 * vddif1 * vds) * inv3;
+    // df1/dvds = -2*vdsat^2 / vddif^3, df1/dvdsat = 2*vdsat*vds / vddif^3
+    const double df1_dvds = (-2.0 * vdsat * vdsat) * inv3;
+    const double df1_dvdsat = clampedVdsat ? 0.0 : (2.0 * vdsat * vds) * inv3;
+
+    r.h[0] = full * f0;
+    r.d[0][0] = dfull_dvgst * f0 + full * df0_dvds;
+    r.d[0][1] = -full * df0_dvds;
+    r.d[0][2] = -dfull_dvgst * f0;
+    r.d[0][3] = full * df0_dvdsat;
+
+    r.h[1] = full * f1;
+    r.d[1][0] = dfull_dvgst * f1 + full * df1_dvds;
+    r.d[1][1] = -full * df1_dvds;
+    r.d[1][2] = -dfull_dvgst * f1;
+    r.d[1][3] = full * df1_dvdsat;
+    return r;
+}
+
 // Threshold and saturation voltage (type domain) in the device's orientation, the higher terminal as the
 // drain (ngspice MOSxvon / MOSxvdsat): the Meyer capacitances and the limiting (fetlim) use them.
 template <typename T>
@@ -524,13 +609,17 @@ inline Mos1Charges<T> mos1_charges(T vd, T vg, T vs, T vb, const Mos1Params<doub
     const auto br = mos1_branches(vd, vg, vs, vb, type);
     for (int k = 0; k < 5; ++k) c.v[k] = br[k];
     const T vgs = br[0], vgd = br[1], vbd = br[3], vbs = br[4];
-    const bool normal = vgs >= vgd;  // vds >= 0
-    const auto [von, vdsat] = mos_von_vdsat(vgs, vgd, vbs, vbd, p);
-    const auto h = normal ? mos1_meyer(vgs, vgd, von, vdsat, p.phi, p.cox)
-                          : mos1_meyer(vgd, vgs, von, vdsat, p.phi, p.cox);
-    c.half[0] = normal ? h[0] : h[1];
-    c.half[1] = normal ? h[1] : h[0];
-    c.half[2] = h[2];
+    if (p.cox == 0.0) {
+        c.half[0] = c.half[1] = c.half[2] = T(0.0);
+    } else {
+        const bool normal = vgs >= vgd;  // vds >= 0
+        const auto [von, vdsat] = mos_von_vdsat(vgs, vgd, vbs, vbd, p);
+        const auto h = normal ? mos1_meyer(vgs, vgd, von, vdsat, p.phi, p.cox)
+                              : mos1_meyer(vgd, vgs, von, vdsat, p.phi, p.cox);
+        c.half[0] = normal ? h[0] : h[1];
+        c.half[1] = normal ? h[1] : h[0];
+        c.half[2] = h[2];
+    }
     const double ov[3] = {p.cgso, p.cgdo, p.cgbo};
     for (int k = 0; k < 3; ++k)
         c.q[k] = qPrev[k] + (c.half[k] + halfPrev[k] + ov[k]) * (c.v[k] - vPrev[k]);

@@ -386,8 +386,102 @@ public:
   // A Newton iteration's backward-error target: two decades below what the KCL test can see (KCL_RELTOL). A first
   // solve's error grows with the circuit (1e-16 at 60 stages, 1e-13 at 1e4), so 4 eps refined nearly every solve.
   static constexpr double kNewtonRefine = PhysicsConstants::KCL_RELTOL / 100.0;
+  static bool solveDenseSmall(const Csr_matrix& A, const std::vector<double>& b,
+                              double refineAbove, SolverResult& out) {
+    constexpr int kMaxSmall = 48;
+    const int n = A.rows;
+    if (n <= 0 || n > kMaxSmall || (int)b.size() != n) return false;
+    double M[kMaxSmall * kMaxSmall];
+    std::fill_n(M, (size_t)n * (size_t)n, 0.0);
+    double maxEntry = 0.0;
+    for (int i = 0; i < n; ++i)
+      for (int p = A.row_pointer[i]; p < A.row_pointer[i + 1]; ++p) {
+        const double val = (M[(size_t)i * n + A.col_indices[p]] += A.values[p]);
+        maxEntry = std::max(maxEntry, std::abs(val));
+      }
+    if (!(maxEntry > 0.0) || !std::isfinite(maxEntry)) return false;
+    const double pivTol = 1e-13 * maxEntry;
+
+    int piv[kMaxSmall];
+    double invDiag[kMaxSmall];
+    for (int i = 0; i < n; ++i) piv[i] = i;
+    for (int k = 0; k < n; ++k) {
+      int pr = k;
+      double best = std::abs(M[(size_t)k * n + k]);
+      for (int i = k + 1; i < n; ++i) {
+        const double v = std::abs(M[(size_t)i * n + k]);
+        if (v > best) { best = v; pr = i; }
+      }
+      if (!(best > pivTol) || !std::isfinite(best)) return false;  // fall back to sparse solver for singular/ill-conditioned
+      if (pr != k) {
+        std::swap(piv[k], piv[pr]);
+        for (int j = 0; j < n; ++j) std::swap(M[(size_t)k * n + j], M[(size_t)pr * n + j]);
+      }
+      const double id = 1.0 / M[(size_t)k * n + k];
+      invDiag[k] = id;
+      const double* rowK = M + (size_t)k * n;
+      for (int i = k + 1; i < n; ++i) {
+        double* rowI = M + (size_t)i * n;
+        const double mult = rowI[k] * id;
+        rowI[k] = mult;
+        if (mult == 0.0) continue;
+        for (int j = k + 1; j < n; ++j) rowI[j] -= mult * rowK[j];
+      }
+    }
+
+    auto backsolve = [&](const double* rhs, double* x) {
+      for (int i = 0; i < n; ++i) {
+        double s = rhs[piv[i]];
+        const double* rowI = M + (size_t)i * n;
+        for (int j = 0; j < i; ++j) s -= rowI[j] * x[j];
+        x[i] = s;
+      }
+      for (int i = n - 1; i >= 0; --i) {
+        double s = x[i];
+        const double* rowI = M + (size_t)i * n;
+        for (int j = i + 1; j < n; ++j) s -= rowI[j] * x[j];
+        x[i] = s * invDiag[i];
+      }
+    };
+
+    out.solution.resize((size_t)n);
+    backsolve(b.data(), out.solution.data());
+    for (int i = 0; i < n; ++i)
+      if (!std::isfinite(out.solution[(size_t)i])) return false;
+
+    double r[kMaxSmall], dx[kMaxSmall];
+    double omega = 0.0;
+    for (int iter = 0; iter < 3; ++iter) {
+      omega = 0.0;
+      for (int i = 0; i < n; ++i) {
+        double ax = 0.0, aabs = std::abs(b[(size_t)i]);
+        for (int p = A.row_pointer[i]; p < A.row_pointer[i + 1]; ++p) {
+          const double aij = A.values[p], xj = out.solution[(size_t)A.col_indices[p]];
+          ax += aij * xj;
+          aabs += std::abs(aij) * std::abs(xj);
+        }
+        r[i] = b[(size_t)i] - ax;
+        if (aabs > 0.0) omega = std::max(omega, std::abs(r[i]) / aabs);
+      }
+      if (omega <= refineAbove || iter == 2) break;
+      backsolve(r, dx);
+      for (int i = 0; i < n; ++i) out.solution[(size_t)i] += dx[i];
+    }
+    if (!std::isfinite(omega) || omega > 1e-6) return false;
+    out.converged = true;
+    out.rankDeficient = false;
+    out.finalResidual = omega;
+    out.iterations = 1;
+    out.gpuFronts = 0;
+    return true;
+  }
+
   SolverResult solveLinear(const Csr_matrix& A, const std::vector<double>& b,
                            double refineAbove = 4.0 * std::numeric_limits<double>::epsilon()) {
+    if (execMode != ExecutionMode::GPU && A.rows > 0 && A.rows <= 48) {
+      SolverResult smallRes;
+      if (solveDenseSmall(A, b, refineAbove, smallRes)) return smallRes;
+    }
     if (!contractionPlan_ || !contractionPlan_->matches(A)) {
       contractionPlan_ = std::make_unique<ContractionPlan>(planContraction(A));
       contractionCache_ = {};  // factors belong to the old plan
@@ -428,7 +522,13 @@ public:
   void tranCorners(const TensorNetlist &netlist);
   // Append an accepted step to a line's history and note a kink in either wave (its break is TD later)
   static void pushLine(BlockState::LineHistory &h, double dt, double w1, double w2, double td);
-  double lteTolerance_ = 1e-4;  // absolute LTE tolerance
+  double lteTolerance_ = 1e-3;  // relative LTE tolerance (matches SPICE3 RELTOL)
+  double nextStepHint_ = 0.0;   // LTE-suggested next timestep from stepTransient
+  Csr_matrix cachedMatrix_;
+  uint64_t cachedMatrixPatId_ = 0;
+  std::vector<double> arbiterV_;
+  mutable std::vector<Mos1Params<double>> mosParamsCache_;
+  mutable bool mosParamsCacheActive_ = false;
   // .options (SimulationEnvironment), applied at each analysis entry
   double reltol_ = 1e-3, vntol_ = 1e-6, abstol_ = 1e-12, gmin_ = 1e-12, gshunt_ = 0.0;
   int itl1_ = 100, itl2_ = 50, itl4_ = 0;
@@ -438,7 +538,7 @@ public:
     gshunt_ = e.rshunt > 0.0 ? 1.0 / e.rshunt : 0.0;
     itl1_ = e.itl1; itl2_ = e.itl2; itl4_ = e.itl4;
     lteController_.setTRTOL(e.trtol);
-    lteTolerance_ = 1e-4 * e.reltol / 1e-3;  // the engine's LTE bound scales with RELTOL (default unchanged)
+    lteTolerance_ = e.reltol;  // matches SPICE3 RELTOL
     lteController_.setTolerance(lteTolerance_);
     // ngspice: order 1 is backward Euler for either method; trapezoidal is order 2 at most
     tranMethod_ = e.maxord <= 1 ? IntegrationType::GEAR_1_EULER
@@ -537,12 +637,39 @@ public:
   // charge history (null when the block state is not sized, e.g. GUI-built).
   template <class F> void forEachMosfet(const TensorNetlist &nl, F &&f) const {
       int total = 0;
-      for (const auto &sl : branchSlots(nl, total))
-          for (size_t i = 0; i < sl.blk->mosfets.size(); ++i) {
-              const Mosfet &m = sl.blk->mosfets[i];
-              f(m, std::array<int, 4>{sl.map(m.drain), sl.map(m.gate), sl.map(m.source), sl.map(m.body)},
-                i < sl.st->mosfetState.size() ? &sl.st->mosfetState[i] : nullptr);
+      for (const auto &sl : branchSlots(nl, total)) {
+          const auto &mos = sl.blk->mosfets;
+          if (mos.empty()) continue;
+          const auto &mst = sl.st->mosfetState;
+          if (!sl.inst) {
+              for (size_t i = 0; i < mos.size(); ++i) {
+                  const Mosfet &m = mos[i];
+                  f(m, std::array<int, 4>{m.drain, m.gate, m.source, m.body},
+                    i < mst.size() ? &mst[i] : nullptr);
+              }
+          } else {
+              const auto &nm = sl.inst->nodeMapping;
+              const int nmSize = (int)nm.size();
+              auto mapN = [&](int x) { return (x <= 0 || x > nmSize) ? 0 : nm[x - 1]; };
+              for (size_t i = 0; i < mos.size(); ++i) {
+                  const Mosfet &m = mos[i];
+                  f(m, std::array<int, 4>{mapN(m.drain), mapN(m.gate), mapN(m.source), mapN(m.body)},
+                    i < mst.size() ? &mst[i] : nullptr);
+              }
           }
+      }
+  }
+
+  template <class F> void forEachMosfetWithParams(const TensorNetlist &nl, F &&f) const {
+      size_t idx = 0;
+      forEachMosfet(nl, [&](const Mosfet &m, const std::array<int, 4> &n, const BlockState::DeviceCharge *st) {
+          if (mosParamsCacheActive_ && idx < mosParamsCache_.size()) {
+              f(m, n, st, mosParamsCache_[idx++]);
+          } else {
+              const auto p = mos1Params(m, gmin_);
+              f(m, n, st, p);
+          }
+      });
   }
 
   // An OFF MOSFET in the first operating-point solve (offHold_): ngspice's INITFIX companion at vgs = vds = vbs = 0,
@@ -570,7 +697,10 @@ public:
     double vgs = t * p.vto, vds = 0.0, vbs = -1.0;
     if (st->jvState) {
       const double ogs = st->jv[0], ods = st->jv[1], obs = st->jv[2];
-      const double von = mos_von_vdsat(ogs, ogs - ods, obs, obs - ods, p).first;
+      const double von = (p.level == 1 && p.gamma == 0.0)
+          ? t * p.vto
+          : (p.level == 1 ? mos1_von(ods >= 0.0 ? obs : obs - ods, p)
+                          : mos_von_vdsat(ogs, ogs - ods, obs, obs - ods, p).first);
       vgs = raw[0];
       vbs = raw[2];
       double vgd = raw[0] - raw[1];
@@ -582,8 +712,17 @@ public:
         vds = -limvds(vgd - vgs, -ods);
         vgs = vgd + vds;
       }
-      const double vcritD = compute_vcrit(p.vt, p.isat), vcritS = compute_vcrit(p.vt, p.isats < 0.0 ? p.isat : p.isats);
-      vbs = vds >= 0.0 ? pnjlim(vbs, obs, p.vt, vcritS) : pnjlim(vbs - vds, obs - ods, p.vt, vcritD) + vds;
+      auto limBulk = [&](double vnew, double vold, double isat) {
+        if ((vnew > 0.0 || isat > 1e-3) && std::abs(vnew - vold) > p.vt + p.vt)
+          return pnjlim(vnew, vold, p.vt, compute_vcrit(p.vt, isat));
+        if (vnew < 0.0) {
+          const double arg = vold > 0.0 ? -vold - 1.0 : 2.0 * vold - 1.0;
+          if (vnew < arg) return arg;
+        }
+        return vnew;
+      };
+      vbs = vds >= 0.0 ? limBulk(vbs, obs, p.isats < 0.0 ? p.isat : p.isats)
+                       : limBulk(vbs - vds, obs - ods, p.isat) + vds;
     }
     st->jv[0] = vgs; st->jv[1] = vds; st->jv[2] = vbs;
     st->jvState = 1;
@@ -604,6 +743,10 @@ public:
       }
       auto V = [&](int k) { return n[k] > 0 && n[k] <= (int)v.size() ? v[n[k] - 1] : 0.0; };
       const std::array<double, 4> sh = limitJunctions_ && mst ? mosLimit(p, {V(0), V(1), V(2), V(3)}, mst) : std::array<double, 4>{};
+      if (p.level == 1 && h > 0.0) {
+        stampMos1Analytic(n, p, st, h, v, sh);
+        return;
+      }
       stampByDual(n, 4, v, [&](std::array<Dual<double>, 4> x) {
         for (int k = 0; k < 4; ++k) x[k] = x[k] + sh[k];
         return mosCurrents(x, p, st, h);
@@ -614,6 +757,206 @@ public:
       const auto cur = mosCurrents(x, p, st, h);
       for (int t = 0; t < 4; ++t)
         if (n[t] > 0) rhsVector[n[t] - 1] += cur[t].grad;
+  }
+
+  // Exact analytic Newton stamp for Level-1 MOSFETs (Shichman-Hodges + bulk diodes +
+  // Meyer/overlap/depletion charges): 1 evaluation (2 exp() calls total) instead of 4-5 Dual passes.
+  void stampMos1Analytic(const std::array<int, 4>& n, const Mos1Params<double>& p,
+                         const BlockState::DeviceCharge* st, double h,
+                         const std::vector<double>& v, const std::array<double, 4>& sh) {
+      auto V = [&](int k) { return n[k] > 0 && n[k] <= (int)v.size() ? v[n[k] - 1] : 0.0; };
+      int uniq[4], nu = 0;
+      double uniqV[4];
+      for (int u = 0; u < 4; ++u) {
+        if (n[u] <= 0) continue;
+        bool seen = false;
+        for (int w = 0; w < nu; ++w) seen = seen || uniq[w] == n[u];
+        if (!seen) { uniq[nu] = n[u]; uniqV[nu] = V(u); ++nu; }
+      }
+      if (nu == 0) return;
+
+      const double vd = V(0) + sh[0], vg = V(1) + sh[1], vs = V(2) + sh[2], vb = V(3) + sh[3];
+      const double type = p.polarity;
+      const double vgs = type * (vg - vs), vds = type * (vd - vs), vbs = type * (vb - vs);
+      const double vbd = vbs - vds, vgd = vgs - vds;
+
+      const DiodeParams<double> jd = {p.isat, 1.0, p.vt, 0.0, p.gmin};
+      const DiodeParams<double> js = {p.isats < 0.0 ? p.isat : p.isats, 1.0, p.vt, 0.0, p.gmin};
+      const auto [cbs, gbs] = diode_model_pair<double>(vbs, js);
+      const auto [cbd, gbd] = diode_model_pair<double>(vbd, jd);
+
+      const bool normal = (vds >= 0.0);
+      const double vgx = normal ? vgs : vgd, vbx = normal ? vbs : vbd, vdsm = normal ? vds : -vds;
+      double von = type * p.vto, dvon = 0.0;
+      if (p.gamma != 0.0) {
+        const double sphi = std::sqrt(p.phi);
+        double sarg, dsarg;
+        if (vbx <= 0.0) { sarg = std::sqrt(p.phi - vbx); dsarg = -0.5 / sarg; }
+        else { sarg = sphi - vbx / (2.0 * sphi); dsarg = -0.5 / sphi; }
+        if (sarg < 0.0) { sarg = 0.0; dsarg = 0.0; }
+        von += p.gamma * (sarg - sphi);
+        dvon = p.gamma * dsarg;
+      }
+      const double vgst = vgx - von;
+
+      double cdrain = 0.0, gm = 0.0, gds = 0.0, gmbs = 0.0;
+      if (vgst > 0.0) {
+        const double betap = p.beta * (1.0 + p.lambda * vdsm);
+        if (vgst <= vdsm) {
+          cdrain = 0.5 * betap * vgst * vgst;
+          gm = betap * vgst;
+          gds = 0.5 * p.beta * p.lambda * vgst * vgst;
+        } else {
+          cdrain = betap * vdsm * (vgst - 0.5 * vdsm);
+          gm = betap * vdsm;
+          gds = p.beta * p.lambda * vdsm * (vgst - 0.5 * vdsm) + betap * (vgst - vdsm);
+        }
+        gmbs = -gm * dvon;
+      }
+
+      const double chan = normal ? cdrain : -cdrain;
+      double I[4] = {type * (chan - cbd), 0.0, type * (-chan - cbs), type * (cbs + cbd)};
+      double J[4][4] = {};
+
+      // DC channel derivatives (t*t == 1)
+      if (normal) {
+        const double d0 = gds, d1 = gm, d2 = -(gds + gm + gmbs), d3 = gmbs;
+        J[0][0] += d0; J[0][1] += d1; J[0][2] += d2; J[0][3] += d3;
+        J[2][0] -= d0; J[2][1] -= d1; J[2][2] -= d2; J[2][3] -= d3;
+      } else {
+        const double d0 = gm + gds + gmbs, d1 = -gm, d2 = -gds, d3 = -gmbs;
+        J[0][0] += d0; J[0][1] += d1; J[0][2] += d2; J[0][3] += d3;
+        J[2][0] -= d0; J[2][1] -= d1; J[2][2] -= d2; J[2][3] -= d3;
+      }
+      // Bulk diode derivatives
+      J[0][0] += gbd; J[0][3] -= gbd;
+      J[3][0] -= gbd; J[3][3] += gbd;
+      J[2][2] += gbs; J[2][3] -= gbs;
+      J[3][2] -= gbs; J[3][3] += gbs;
+
+      // Transient reactive charges (Meyer + overlap + bulk depletion)
+      if (p.caps && st && h > 0.0 && integrator) {
+        const double ge = integrator->coef(h);
+        const double br[5] = {vgs, vgd, type * (vg - vb), vbd, vbs};
+        const double ov[3] = {p.cgso, p.cgdo, p.cgbo};
+        if (p.cox == 0.0) {
+          for (int k = 0; k < 3; ++k) {
+            const double ck = st->half[k] + ov[k];
+            if (ck == 0.0 && st->q[k] == 0.0 && st->q2[k] == 0.0 && st->i[k] == 0.0) continue;
+            const double qk = st->q[k] + ck * (br[k] - st->v[0][k]);
+            const double ik = integrator->rate(qk, st->q[k], st->q2[k], st->i[k], h);
+            const int f = mosFrom[k], t = mosTo[k];
+            I[f] += type * ik;
+            I[t] -= type * ik;
+            const double gk = ge * ck;
+            if (gk != 0.0) {
+              J[f][f] += gk; J[f][t] -= gk;
+              J[t][f] -= gk; J[t][t] += gk;
+            }
+          }
+        } else {
+          const double vdsat = vgst < 0.0 ? 0.0 : vgst;
+          const bool satActive = !(vgst < 0.0);
+          const MeyerEval me = normal ? mos1_meyer_eval(vgs, vgd, von, vdsat, p.phi, p.cox)
+                                      : mos1_meyer_eval(vgd, vgs, von, vdsat, p.phi, p.cox);
+          // Map Meyer indices back to {gs, gd, gb}
+          const double half[3] = {normal ? me.h[0] : me.h[1], normal ? me.h[1] : me.h[0], me.h[2]};
+          const int mapIdx[3] = {normal ? 0 : 1, normal ? 1 : 0, 2};
+          // Branch basis vectors d(br_x)/d(vd,vg,vs,vb) divided by `type`:
+          // vgs: {0, 1, -1, 0}, vgd: {-1, 1, 0, 0}, vbs: {0, 0, -1, 1}, vbd: {-1, 0, 0, 1}
+          const double dVgs[4] = {0.0, 1.0, -1.0, 0.0};
+          const double dVgd[4] = {-1.0, 1.0, 0.0, 0.0};
+          const double dVbs[4] = {0.0, 0.0, -1.0, 1.0};
+          const double dVbd[4] = {-1.0, 0.0, 0.0, 1.0};
+          const double* dArg0 = normal ? dVgs : dVgd;
+          const double* dArg1 = normal ? dVgd : dVgs;
+          const double* dVbx  = normal ? dVbs : dVbd;
+          for (int k = 0; k < 3; ++k) {
+            const double dv = br[k] - st->v[0][k];
+            const double ck = half[k] + st->half[k] + ov[k];
+            const double qk = st->q[k] + ck * dv;
+            const double ik = integrator->rate(qk, st->q[k], st->q2[k], st->i[k], h);
+            const int f = mosFrom[k], t = mosTo[k];
+            I[f] += type * ik;
+            I[t] -= type * ik;
+            const double* dm = me.d[mapIdx[k]];  // {d/dArg0, d/dArg1, d/dvon, d/dvdsat}
+            const double d_a0 = dm[0] + (satActive ? dm[3] : 0.0);
+            const double d_a1 = dm[1];
+            const double d_von = (dm[2] - (satActive ? dm[3] : 0.0)) * dvon;
+            for (int c = 0; c < 4; ++c) {
+              const double dbr_c = (c == f ? 1.0 : 0.0) - (c == t ? 1.0 : 0.0);
+              const double dh_c = d_a0 * dArg0[c] + d_a1 * dArg1[c] + d_von * dVbx[c];
+              const double g = ge * (ck * dbr_c + dv * dh_c);
+              if (g != 0.0) { J[f][c] += g; J[t][c] -= g; }
+            }
+          }
+        }
+        // Bulk depletion charges k=3 (bd), k=4 (bs)
+        if (p.czbd != 0.0 || p.czbdsw != 0.0) {
+          const auto [q1, c1] = depletion_charge_and_cap(vbd, p.czbd, p.mj, p.pb, p.fc);
+          const auto [q2, c2] = depletion_charge_and_cap(vbd, p.czbdsw, p.mjsw, p.pb, p.fc);
+          const double ik = integrator->rate(q1 + q2, st->q[3], st->q2[3], st->i[3], h);
+          const double gk = ge * (c1 + c2);
+          I[3] += type * ik; I[0] -= type * ik;
+          J[3][3] += gk; J[3][0] -= gk; J[0][3] -= gk; J[0][0] += gk;
+        }
+        if (p.czbs != 0.0 || p.czbssw != 0.0) {
+          const auto [q1, c1] = depletion_charge_and_cap(vbs, p.czbs, p.mj, p.pb, p.fc);
+          const auto [q2, c2] = depletion_charge_and_cap(vbs, p.czbssw, p.mjsw, p.pb, p.fc);
+          const double ik = integrator->rate(q1 + q2, st->q[4], st->q2[4], st->i[4], h);
+          const double gk = ge * (c1 + c2);
+          I[3] += type * ik; I[2] -= type * ik;
+          J[3][3] += gk; J[3][2] -= gk; J[2][3] -= gk; J[2][2] += gk;
+        }
+      }
+
+      // Stamp in exact stampByDual (u-outer, t-inner) unique-node order
+      for (int j = 0; j < nu; ++j) {
+        for (int t = 0; t < 4; ++t) {
+          if (n[t] <= 0) continue;
+          double g = 0.0;
+          for (int k = 0; k < 4; ++k)
+            if (n[k] == uniq[j]) g += J[t][k];
+          if (g == 0.0) continue;
+          matrixBuilder.add(n[t] - 1, uniq[j] - 1, g);
+          rhsVector[n[t] - 1] += g * uniqV[j];
+        }
+      }
+      const bool hasSh = (sh[0] != 0.0 || sh[1] != 0.0 || sh[3] != 0.0);
+      for (int t = 0; t < 4; ++t) {
+        if (n[t] <= 0) continue;
+        rhsVector[n[t] - 1] -= I[t];
+        if (hasSh) {
+          rhsVector[n[t] - 1] += J[t][0] * sh[0] + J[t][1] * sh[1] + J[t][2] * sh[2] + J[t][3] * sh[3];
+        }
+      }
+  }
+
+  // Test helper: stamp a single Level-1 MOSFET via analytic or Dual path into an isolated (A, rhs).
+  std::pair<Csr_matrix, std::vector<double>> stampMos1Isolated(
+      bool analytic, int dim, const std::array<int, 4>& n, const Mos1Params<double>& p,
+      const BlockState::DeviceCharge* st, double h, const std::vector<double>& v,
+      const std::array<double, 4>& sh) {
+      matrixBuilder.clear();
+      matrixBuilder.setDimensions(dim, dim);
+      rhsVector.assign(dim, 0.0);
+      if (analytic) {
+        stampMos1Analytic(n, p, st, h, v, sh);
+      } else {
+        stampByDual(n, 4, v, [&](std::array<Dual<double>, 4> x) {
+          for (int k = 0; k < 4; ++k) x[k] = x[k] + sh[k];
+          return mosCurrents(x, p, st, h);
+        });
+        if (sh[0] != 0.0 || sh[1] != 0.0 || sh[3] != 0.0) {
+          auto V = [&](int k) { return n[k] > 0 && n[k] <= (int)v.size() ? v[n[k] - 1] : 0.0; };
+          std::array<Dual<double>, 4> x;
+          for (int k = 0; k < 4; ++k) x[k] = Dual<double>(V(k) + sh[k], sh[k]);
+          const auto cur = mosCurrents(x, p, st, h);
+          for (int t = 0; t < 4; ++t)
+            if (n[t] > 0) rhsVector[n[t] - 1] += cur[t].grad;
+        }
+      }
+      return {matrixBuilder.createCsr(), rhsVector};
   }
 
   // Diodes and BJTs ("junction devices"): one evaluation of currents and charges
@@ -2103,30 +2446,23 @@ private:
    * Verifies BOTH voltage stability (approximate) AND physical charge
    * conservation (exact).
    */
+  bool voltagesConverged(const std::vector<double> &v_new,
+                         const std::vector<double> &v_old) const {
+    if (v_new.size() != v_old.size()) return false;
+    for (size_t i = 0; i < v_new.size(); ++i) {
+      if (!std::isfinite(v_new[i])) return false;
+      const double diff = std::abs(v_new[i] - v_old[i]);
+      const double limit = reltol_ * std::max(std::abs(v_new[i]), std::abs(v_old[i])) + vntol_;
+      if (!(diff <= limit)) return false;
+    }
+    return true;
+  }
+
   bool checkConvergence(const std::vector<double> &v_new,
                         const std::vector<double> &v_old,
                         double max_kcl_error,
                         double kcl_tol = 1e-6) {
-    // Every test is written as "pass only if x <= tol" so that NaN (for which
-    // all comparisons are false) fails instead of slipping through.
-    if (v_new.size() != v_old.size()) return false;
-    for (size_t i = 0; i < v_new.size(); ++i)
-      if (!std::isfinite(v_new[i])) return false;
-
-    // Both the update (RELTOL/VNTOL, as ngspice) and KCL must pass. A former
-    // "KCL < 1 nA => converged" shortcut accepted stale voltages at
-    // high-impedance nodes (a 555 output stage settled 0.5 V off, above VCC).
-
-    // 1. Check Voltage Updates (Standard RELTOL/VNTOL)
-    for (size_t i = 0; i < v_new.size(); ++i) {
-      double diff = std::abs(v_new[i] - v_old[i]);
-      double limit = reltol_ * std::max(std::abs(v_new[i]), std::abs(v_old[i])) + vntol_;
-      if (!(diff <= limit)) return false;
-    }
-
-    // 2. Check Physical KCL Conservation (Research-Grade)
-    // Relax ABSTOL slightly for Norton-stamped voltage sources (which are
-    // stiff)
+    if (!voltagesConverged(v_new, v_old)) return false;
     return max_kcl_error <= kcl_tol;
   }
 
@@ -2800,10 +3136,10 @@ public:
     }
 
     // 3.55 MOSFETs, global block and every instance: the stamped mosCurrents()
-    forEachMosfet(netlist, [&](const Mosfet &m, const std::array<int, 4> &t,
-                               const BlockState::DeviceCharge *st) {
+    forEachMosfetWithParams(netlist, [&](const Mosfet &m, const std::array<int, 4> &t,
+                                         const BlockState::DeviceCharge *st, const Mos1Params<double> &p) {
         const std::array<double, 4> x{getV(t[0]), getV(t[1]), getV(t[2]), getV(t[3])};
-        const auto I = offHold_ && m.off ? mosHeld(x, mos1Params(m, gmin_)) : mosCurrents<double>(x, mos1Params(m, gmin_), st, h);
+        const auto I = offHold_ && m.off ? mosHeld(x, p) : mosCurrents<double>(x, p, st, h);
         for (int k = 0; k < 4; ++k) addRes(t[k], -I[k]);
     });
     // 3.6 Diodes and BJTs, global block and every instance: the stamped
@@ -3297,8 +3633,10 @@ public:
     // Branch-current elements (V, L+K, E, F, H), MOSFETs, diodes and BJTs: one implementation for both paths
     stampBranchSystem(netlist, h, time);
     forEachBehav(netlist, [&](const Behavioural &b, const BranchSlot &sl, int row) { stampBehav(b, sl, row, v_guess, time, h); });
-    forEachMosfet(netlist, [&](const Mosfet &m, const std::array<int, 4> &n,
-                               const BlockState::DeviceCharge *st) { stampMos1(n, mos1Params(m, gmin_), st, h, v_guess, offHold_ && m.off); });
+    forEachMosfetWithParams(netlist, [&](const Mosfet &m, const std::array<int, 4> &n,
+                                         const BlockState::DeviceCharge *st, const Mos1Params<double> &p) {
+      stampMos1(n, p, st, h, v_guess, offHold_ && m.off);
+    });
     forEachJunction(netlist, [&](const Junction &j) { stampJunction(j, v_guess, h); });
     forEachSwitch(netlist, [&](const SwitchRef &w, const std::array<int, 2> &c) {
       *w.on = swAcOff_ ? 0 : switchState(w, c, v_guess);

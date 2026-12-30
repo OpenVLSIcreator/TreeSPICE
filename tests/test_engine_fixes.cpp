@@ -2020,6 +2020,95 @@ int main() {
                       !env.extended.envlp.values.empty(),
                   ".envlp steps slow baseband PWL across 3 carrier HB slices");
         }
+        // Small-transient speedup: verify stampMos1Analytic matches Dual reference to <1e-12
+        {
+            double maxJErr = 0.0, maxRhsErr = 0.0;
+            const double h = 5e-12;
+            const IntegrationType methods[3] = {
+                IntegrationType::TRAPEZOIDAL,
+                IntegrationType::GEAR_1_EULER,
+                IntegrationType::GEAR_2
+            };
+            const std::array<int, 4> nodes = {1, 2, 3, 4};
+            for (IntegrationType mtype : methods) {
+                for (int pol : {1, -1}) {
+                    for (double cox : {0.0, 2.5e-15}) {
+                        Mos1Params<double> p;
+                        p.level = 1;
+                        p.polarity = static_cast<double>(pol);
+                        p.beta = 1.2e-3;
+                        p.vto = pol > 0 ? 0.42 : -0.45;
+                        p.lambda = 0.04;
+                        p.gamma = 0.35;
+                        p.phi = 0.65;
+                        p.isat = 1e-14;
+                        p.isats = 2e-14;
+                        p.caps = true;
+                        p.cox = cox;
+                        p.cgso = 1.2e-15;
+                        p.cgdo = 1.1e-15;
+                        p.cgbo = 0.4e-15;
+                        p.czbd = 2.0e-15;
+                        p.czbdsw = 0.7e-15;
+                        p.czbs = 1.8e-15;
+                        p.czbssw = 0.6e-15;
+
+                        BlockState::DeviceCharge st{};
+                        for (int k = 0; k < 5; ++k) {
+                            st.v[0][k] = 0.1 * (k + 1) * pol;
+                            st.q[k] = 1e-16 * (k + 1);
+                            st.q2[k] = 0.8e-16 * (k + 1);
+                            st.i[k] = 2e-6 * (k + 1);
+                        }
+                        st.half[0] = 0.5e-15; st.half[1] = 0.3e-15; st.half[2] = 0.2e-15;
+
+                        const std::vector<std::vector<double>> vcases = {
+                            {1.2, 1.5, 0.2, 0.0},   // normal saturation / strong inversion
+                            {0.35, 1.4, 0.2, 0.0},  // normal linear
+                            {0.1, 1.4, 1.2, 0.0},   // reversed linear/sat
+                            {1.2, 0.1, 0.2, 0.5}    // cutoff + forward bulk diode
+                        };
+                        const std::array<double, 4> shifts[2] = {
+                            {0.0, 0.0, 0.0, 0.0},
+                            {0.08, -0.05, 0.0, -0.03}
+                        };
+
+                        for (const auto& v : vcases) {
+                            for (const auto& sh : shifts) {
+                                CircuitSim simA, simD;
+                                simA.setIntegrationMethod(mtype);
+                                simD.setIntegrationMethod(mtype);
+                                simA.integrator->hPrev = 4e-12;
+                                simD.integrator->hPrev = 4e-12;
+
+                                const auto [csrA, rhsA] = simA.stampMos1Isolated(true, 4, nodes, p, &st, h, v, sh);
+                                const auto [csrD, rhsD] = simD.stampMos1Isolated(false, 4, nodes, p, &st, h, v, sh);
+
+                                auto toDense = [](const Csr_matrix& c) {
+                                    std::array<double, 16> d{};
+                                    for (int r = 0; r < c.rows; ++r)
+                                        for (int idx = c.row_pointer[r]; idx < c.row_pointer[r + 1]; ++idx)
+                                            d[r * 4 + c.col_indices[idx]] += c.values[idx];
+                                    return d;
+                                };
+                                const auto dA = toDense(csrA), dD = toDense(csrD);
+                                for (int idx = 0; idx < 16; ++idx) {
+                                    const double scale = std::max(1.0, std::abs(dD[idx]));
+                                    maxJErr = std::max(maxJErr, std::abs(dA[idx] - dD[idx]) / scale);
+                                }
+                                for (int r = 0; r < 4; ++r) {
+                                    const double scale = std::max(1.0, std::abs(rhsD[r]));
+                                    maxRhsErr = std::max(maxRhsErr, std::abs(rhsA[r] - rhsD[r]) / scale);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            check(maxJErr < 1e-12 && maxRhsErr < 1e-12,
+                  "stampMos1Analytic matches Dual Jacobian and RHS across NMOS/PMOS, Meyer/depletion, shifts, Trap/BE/Gear2 (maxJ=" +
+                      std::to_string(maxJErr) + ", maxRHS=" + std::to_string(maxRhsErr) + ")");
+        }
     }
     std::printf("\n%s (%d failure%s)\n", g_fail ? "FAILED" : "ALL PASSED", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

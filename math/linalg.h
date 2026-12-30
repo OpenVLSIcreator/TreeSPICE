@@ -276,15 +276,20 @@ public:
    * but with freshly accumulated values from the current stamp buffers.
    * A stamp outside the pattern is dropped; `complete` (if given) reports it.
    */
-  Csr_matrix assembleFast(const CachedCsrPattern& pattern, bool* complete = nullptr) {
+  void assembleFastInto(const CachedCsrPattern& pattern, Csr_matrix& matrix, uint64_t& matrixPatId, bool* complete = nullptr) {
       if (complete) *complete = true;
-      Csr_matrix matrix;
-      matrix.rows        = pattern.rows;
-      matrix.cols        = pattern.cols;
-      matrix.nnz         = pattern.nnz;
-      matrix.row_pointer = pattern.row_pointer;
-      matrix.col_indices = pattern.col_indices;
-      matrix.values.assign(static_cast<size_t>(pattern.nnz), 0.0);
+      if (!pattern.id || matrixPatId != pattern.id || matrix.rows != pattern.rows || matrix.cols != pattern.cols ||
+          matrix.nnz != pattern.nnz || (int)matrix.values.size() != pattern.nnz) {
+          matrix.rows        = pattern.rows;
+          matrix.cols        = pattern.cols;
+          matrix.nnz         = pattern.nnz;
+          matrix.row_pointer = pattern.row_pointer;
+          matrix.col_indices = pattern.col_indices;
+          matrix.values.assign(static_cast<size_t>(pattern.nnz), 0.0);
+          matrixPatId        = pattern.id;
+      } else {
+          std::fill(matrix.values.begin(), matrix.values.end(), 0.0);
+      }
       // Each stamp's slot is searched once per pattern and stamp sequence (a binary search per stamp per
       // Newton iteration was a quarter of a 1e5-stage BSIM4 chain's DC)
       const size_t T = rows_.size() + run_.n;
@@ -301,6 +306,12 @@ public:
       bool all = true;
       forEachStamp([&](size_t k, double v) { if (slot[k] >= 0) val[slot[k]] += v; else all = false; });
       if (complete) *complete = all;
+  }
+
+  Csr_matrix assembleFast(const CachedCsrPattern& pattern, bool* complete = nullptr) {
+      Csr_matrix matrix;
+      uint64_t patId = 0;
+      assembleFastInto(pattern, matrix, patId, complete);
       return matrix;
   }
 };
