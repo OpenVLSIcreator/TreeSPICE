@@ -1,0 +1,496 @@
+{
+  "meta": {
+    "treespice_version": "TreeSPICE 1.0-alpha",
+    "ngspice_version": "ngspice-47 : Circuit level simulation program",
+    "git_sha": "2648034",
+    "os": "Darwin 25.3.0",
+    "machine": "arm64",
+    "cpu_count": 14,
+    "reps": 3,
+    "timeout_s": 120,
+    "osdi_available": true,
+    "ihp_pdk_available": true
+  },
+  "results": [
+    {
+      "name": "analog_opamp_op",
+      "category": "Analog / Mixed-Signal",
+      "analysis": "op",
+      "description": "2-stage CMOS Miller op-amp DC operating point",
+      "status": "PASS",
+      "ts_time_s": 0.0031342089641839266,
+      "ng_time_s": 0.01011133287101984,
+      "ng_solver": "KLU",
+      "speedup": 3.2261195684674426,
+      "ng_note": "KLU",
+      "accuracy": "max dV=6.10e-10 V (9 nodes)",
+      "metrics": {
+        "max_v": 6.103704208726413e-10,
+        "nodes_compared": 9
+      }
+    },
+    {
+      "name": "analog_opamp_ac",
+      "category": "Analog / Mixed-Signal",
+      "analysis": "ac",
+      "description": "2-stage CMOS Miller op-amp open-loop AC Bode (1 Hz - 1 GHz)",
+      "status": "PASS",
+      "ts_time_s": 0.009200333151966333,
+      "ng_time_s": 0.011293292045593262,
+      "ng_solver": "KLU",
+      "speedup": 1.2274872941073458,
+      "ng_note": "KLU",
+      "accuracy": "max 0.000 dB / 0.00 deg",
+      "metrics": {
+        "max_db": 2.3808517823908915e-07,
+        "max_deg": 7.224020919238683e-07
+      }
+    },
+    {
+      "name": "analog_opamp_tran",
+      "category": "Analog / Mixed-Signal",
+      "analysis": "tran",
+      "description": "2-stage CMOS Miller op-amp unity-gain step response (2 us)",
+      "status": "PASS",
+      "ts_time_s": 0.005450542084872723,
+      "ng_time_s": 0.01203045784495771,
+      "ng_solver": "KLU",
+      "speedup": 2.207203918000504,
+      "ng_note": "KLU",
+      "accuracy": "RMS=1.12e-05 V (max 1.37e-04 V)",
+      "metrics": {
+        "rms_v": 1.1168294753071755e-05,
+        "max_v": 0.00013667019613361475
+      }
+    },
+    {
+      "name": "analog_opamp_noise",
+      "category": "Analog / Mixed-Signal",
+      "analysis": "noise",
+      "description": "2-stage CMOS Miller op-amp output noise spectrum (10 Hz - 10 MHz)",
+      "status": "PASS",
+      "ts_time_s": 0.006054457975551486,
+      "ng_time_s": 0.010962999891489744,
+      "ng_solver": "Sparse",
+      "speedup": 1.810731850111017,
+      "ng_note": "Sparse",
+      "accuracy": "max spectrum err=0.000% (121 freqs)",
+      "metrics": {
+        "max_rel_pct": 1.749378732984752e-05
+      }
+    },
+    {
+      "name": "analog_diffpair_dc",
+      "category": "Analog / Mixed-Signal",
+      "analysis": "dc",
+      "description": "CMOS differential pair with active current mirror DC transfer",
+      "status": "PASS",
+      "ts_time_s": 0.005019833100959659,
+      "ng_time_s": 0.010703334119170904,
+      "ng_solver": "KLU",
+      "speedup": 2.1322091599269926,
+      "ng_note": "KLU",
+      "accuracy": "max dV=7.14e-04 V (201 pts)",
+      "metrics": {
+        "max_v": 0.0007139343874040804
+      }
+    },
+    {
+      "name": "analog_bandgap_dc",
+      "category": "Analog / Mixed-Signal",
+      "analysis": "dc",
+      "description": "Brokaw BJT bandgap reference supply regulation sweep (2.0V - 5.0V)",
+      "status": "PASS",
+      "ts_time_s": 0.0036926250904798508,
+      "ng_time_s": 0.010372708085924387,
+      "ng_solver": "KLU",
+      "speedup": 2.809033636441134,
+      "ng_note": "KLU",
+      "accuracy": "max dV=5.71e-07 V (61 pts)",
+      "metrics": {
+        "max_v": 5.714617579144488e-07
+      }
+    },
+    {
+      "name": "analog_comparator_tran",
+      "category": "Analog / Mixed-Signal",
+      "analysis": "tran",
+      "description": "Dynamic CMOS regenerative comparator transient (20 ns)",
+      "status": "PASS",
+      "ts_time_s": 0.007794167147949338,
+      "ng_time_s": 0.01265308284200728,
+      "ng_solver": "KLU",
+      "speedup": 1.623404092037766,
+      "ng_note": "KLU",
+      "accuracy": "RMS=5.60e-03 V (max 5.00e-02 V)",
+      "metrics": {
+        "rms_v": 0.005599593868688586,
+        "max_v": 0.05004916890284722
+      }
+    },
+    {
+      "name": "analog_schmitt_tran",
+      "category": "Analog / Mixed-Signal",
+      "analysis": "tran",
+      "description": "6-transistor CMOS Schmitt trigger hysteresis ramp (200 ns)",
+      "status": "PASS",
+      "ts_time_s": 0.005343959201127291,
+      "ng_time_s": 0.011201333021745086,
+      "ng_solver": "KLU",
+      "speedup": 2.096073828442066,
+      "ng_note": "KLU",
+      "accuracy": "RMS=1.53e-02 V (max 3.11e-01 V)",
+      "metrics": {
+        "rms_v": 0.015292895778817851,
+        "max_v": 0.31086767774700275
+      }
+    },
+    {
+      "name": "analog_ring15_tran",
+      "category": "Analog / Mixed-Signal",
+      "analysis": "osc",
+      "description": "15-stage CMOS ring oscillator (30 MOS, 100 ns transient)",
+      "status": "FAIL",
+      "ts_time_s": 0.14690108317881823,
+      "ng_time_s": 0.06390879186801612,
+      "ng_solver": "KLU",
+      "speedup": 0.4350464304624759,
+      "ng_note": "KLU",
+      "accuracy": "f_osc=519.73 MHz vs 514.08 MHz (1.10%), dVpp=0.000 V",
+      "metrics": {
+        "ts_freq_hz": 519725194.87566453,
+        "ng_freq_hz": 514076794.2844994,
+        "freq_err_pct": 1.0987464623892744,
+        "dvpp_v": 9.14923092842912e-09
+      }
+    },
+    {
+      "name": "analog_invchain64_tran",
+      "category": "Analog / Mixed-Signal",
+      "analysis": "tran",
+      "description": "64-stage CMOS inverter chain (128 MOS, 20 ns transient)",
+      "status": "PASS",
+      "ts_time_s": 0.13547291699796915,
+      "ng_time_s": 0.050623000133782625,
+      "ng_solver": "KLU",
+      "speedup": 0.37367616535887765,
+      "ng_note": "KLU",
+      "accuracy": "RMS=5.11e-02 V (max 5.22e-01 V)",
+      "metrics": {
+        "rms_v": 0.05109562881178763,
+        "max_v": 0.5223627100881463
+      }
+    },
+    {
+      "name": "osdi_bsim4_inv_dc",
+      "category": "OSDI Compact Models",
+      "analysis": "dc",
+      "description": "BSIM4 (bsim4.osdi) CMOS inverter DC transfer curve",
+      "status": "PASS",
+      "ts_time_s": 0.004447458079084754,
+      "ng_time_s": 0.013743292074650526,
+      "ng_solver": "KLU",
+      "speedup": 3.0901453887292782,
+      "ng_note": "KLU",
+      "accuracy": "max dV=9.09e-04 V (121 pts)",
+      "metrics": {
+        "max_v": 0.0009086724995712725
+      }
+    },
+    {
+      "name": "osdi_bsim4_diffpair_ac",
+      "category": "OSDI Compact Models",
+      "analysis": "ac",
+      "description": "BSIM4 (bsim4.osdi) active-load differential amp AC Bode",
+      "status": "PASS",
+      "ts_time_s": 0.006117332959547639,
+      "ng_time_s": 0.013486874988302588,
+      "ng_solver": "KLU",
+      "speedup": 2.204698530795667,
+      "ng_note": "KLU",
+      "accuracy": "max 0.000 dB / 0.00 deg",
+      "metrics": {
+        "max_db": 1.4166911185498066e-05,
+        "max_deg": 0.00010877519764562749
+      }
+    },
+    {
+      "name": "osdi_bsim4_chain50_tran",
+      "category": "OSDI Compact Models",
+      "analysis": "tran",
+      "description": "BSIM4 (bsim4.osdi) 50-stage inverter chain (100 devices, 4 ns)",
+      "status": "PASS",
+      "ts_time_s": 0.13267658301629126,
+      "ng_time_s": 0.12126725004054606,
+      "ng_solver": "Sparse",
+      "speedup": 0.9140064304011789,
+      "ng_note": "Sparse",
+      "accuracy": "RMS=1.04e-03 V (max 1.10e-02 V)",
+      "metrics": {
+        "rms_v": 0.0010376374596427179,
+        "max_v": 0.011039718061735204
+      }
+    },
+    {
+      "name": "osdi_bsim4_ring11_tran",
+      "category": "OSDI Compact Models",
+      "analysis": "osc",
+      "description": "BSIM4 (bsim4.osdi) 11-stage ring oscillator (22 devices, 10 ns)",
+      "status": "PASS",
+      "ts_time_s": 0.05074712517671287,
+      "ng_time_s": 0.0664360411465168,
+      "ng_solver": "KLU",
+      "speedup": 1.3091587142162557,
+      "ng_note": "KLU",
+      "accuracy": "f_osc=1182.28 MHz vs 1182.29 MHz (0.00%), dVpp=0.000 V",
+      "metrics": {
+        "ts_freq_hz": 1182284785.3324654,
+        "ng_freq_hz": 1182290356.8291795,
+        "freq_err_pct": 0.00047124605913707266,
+        "dvpp_v": 3.9533987735485e-05
+      }
+    },
+    {
+      "name": "osdi_bsimcmg_inv_dc",
+      "category": "OSDI Compact Models",
+      "analysis": "dc",
+      "description": "BSIM-CMG FinFET (bsimcmg.osdi) inverter DC transfer curve",
+      "status": "PASS",
+      "ts_time_s": 0.00475312490016222,
+      "ng_time_s": 0.01393012492917478,
+      "ng_solver": "KLU",
+      "speedup": 2.930729829695693,
+      "ng_note": "KLU",
+      "accuracy": "max dV=1.26e-04 V (81 pts)",
+      "metrics": {
+        "max_v": 0.0001256565888404504
+      }
+    },
+    {
+      "name": "osdi_ihp_sg13g2_psp103_ac",
+      "category": "OSDI Compact Models",
+      "analysis": "ac",
+      "description": "IHP SG13G2 130nm PDK (psp103.osdi) CS amplifier AC Bode (1 MHz - 100 GHz)",
+      "status": "PASS",
+      "ts_time_s": 0.015232334146276116,
+      "ng_time_s": 0.12547358288429677,
+      "ng_solver": "KLU",
+      "speedup": 8.237318173260503,
+      "ng_note": "KLU",
+      "accuracy": "max 0.000 dB / 0.00 deg",
+      "metrics": {
+        "max_db": 2.404162735558657e-08,
+        "max_deg": 1.0529254268476507e-07
+      }
+    },
+    {
+      "name": "mesh_rc_32x32_dc",
+      "category": "Extracted RC / PDN Meshes",
+      "analysis": "op",
+      "description": "32x32 (1,024 nodes) extracted power-grid DC IR-drop",
+      "status": "PASS",
+      "ts_time_s": 0.015547666000202298,
+      "ng_time_s": 0.01868154085241258,
+      "ng_solver": "KLU",
+      "speedup": 1.201565614553947,
+      "ng_note": "KLU",
+      "accuracy": "max dV=2.80e-13 V (1024 nodes)",
+      "metrics": {
+        "max_v": 2.795541576006144e-13,
+        "nodes_compared": 1024
+      }
+    },
+    {
+      "name": "mesh_rc_64x64_dc",
+      "category": "Extracted RC / PDN Meshes",
+      "analysis": "op",
+      "description": "64x64 (4,096 nodes) extracted power-grid DC IR-drop",
+      "status": "PASS",
+      "ts_time_s": 0.049438416957855225,
+      "ng_time_s": 0.04430195898748934,
+      "ng_solver": "KLU",
+      "speedup": 0.8961039150030925,
+      "ng_note": "KLU",
+      "accuracy": "max dV=9.01e-13 V (4096 nodes)",
+      "metrics": {
+        "max_v": 9.009459844833145e-13,
+        "nodes_compared": 4096
+      }
+    },
+    {
+      "name": "mesh_rc_128x128_dc",
+      "category": "Extracted RC / PDN Meshes",
+      "analysis": "op",
+      "description": "128x128 (16,384 nodes) extracted power-grid DC IR-drop",
+      "status": "PASS",
+      "ts_time_s": 0.18934100004844368,
+      "ng_time_s": 0.17425395897589624,
+      "ng_solver": "KLU",
+      "speedup": 0.9203181504867548,
+      "ng_note": "KLU",
+      "accuracy": "max dV=1.61e-11 V (16384 nodes)",
+      "metrics": {
+        "max_v": 1.6142642778049776e-11,
+        "nodes_compared": 16384
+      }
+    },
+    {
+      "name": "mesh_rc_256x256_dc",
+      "category": "Extracted RC / PDN Meshes",
+      "analysis": "op",
+      "description": "256x256 (65,536 nodes) extracted power-grid DC IR-drop",
+      "status": "PASS",
+      "ts_time_s": 0.793209332972765,
+      "ng_time_s": 0.9005334579851478,
+      "ng_solver": "KLU",
+      "speedup": 1.1353036588842909,
+      "ng_note": "KLU",
+      "accuracy": "max dV=6.17e-10 V (65536 nodes)",
+      "metrics": {
+        "max_v": 6.168363597680582e-10,
+        "nodes_compared": 65536
+      }
+    },
+    {
+      "name": "mesh_rc_32x32_tran",
+      "category": "Extracted RC / PDN Meshes",
+      "analysis": "tran",
+      "description": "32x32 (1,024 nodes) extracted RC interconnect mesh transient (50 ns)",
+      "status": "PASS",
+      "ts_time_s": 0.054183459142223,
+      "ng_time_s": 0.04597379197366536,
+      "ng_solver": "KLU",
+      "speedup": 0.8484838860692049,
+      "ng_note": "KLU",
+      "accuracy": "RMS=1.68e-03 V (max 1.15e-02 V)",
+      "metrics": {
+        "rms_v": 0.0016776493952644024,
+        "max_v": 0.011507902780000911
+      }
+    },
+    {
+      "name": "mesh_rc_64x64_tran",
+      "category": "Extracted RC / PDN Meshes",
+      "analysis": "tran",
+      "description": "64x64 (4,096 nodes) extracted RC interconnect mesh transient (50 ns)",
+      "status": "PASS",
+      "ts_time_s": 0.22052362491376698,
+      "ng_time_s": 0.2721536250319332,
+      "ng_solver": "KLU",
+      "speedup": 1.2341245757154387,
+      "ng_note": "KLU",
+      "accuracy": "RMS=1.56e-03 V (max 9.62e-03 V)",
+      "metrics": {
+        "rms_v": 0.0015587746536746949,
+        "max_v": 0.009619420648010912
+      }
+    },
+    {
+      "name": "rf_rectifier_pss",
+      "category": "RF Periodic & Nonlinear",
+      "analysis": "pss",
+      "description": "Nonlinear diode rectifier .pss (1 MHz) vs 200-period settled transient",
+      "status": "PASS",
+      "ts_time_s": 0.011873041978105903,
+      "ng_time_s": null,
+      "speedup": null,
+      "ng_note": "N/A (no native RF)",
+      "accuracy": "vs 200-T tran: max dV=4.98e-06 V (401 pts)",
+      "metrics": {
+        "max_v": 4.97977817204287e-06
+      }
+    },
+    {
+      "name": "rf_diode_mixer_hb",
+      "category": "RF Periodic & Nonlinear",
+      "analysis": "hb",
+      "description": "Nonlinear diode mixer .hb (10 MHz, 15 harmonics) vs settled transient DFT",
+      "status": "PASS",
+      "ts_time_s": 0.0071643751580268145,
+      "ng_time_s": null,
+      "speedup": null,
+      "ng_note": "N/A (no native RF)",
+      "accuracy": "vs settled DFT: max dH=1.36e-04 V (H1=201.3mV, H2=109.35mV)",
+      "metrics": {
+        "max_v": 0.00013553262793745274,
+        "harmonics_v": [
+          0.12408797547438198,
+          0.20132710261677217,
+          0.10934719290320001,
+          0.05039033720083635
+        ]
+      }
+    },
+    {
+      "name": "rf_diode_mixer_pac",
+      "category": "RF Periodic & Nonlinear",
+      "analysis": "pac",
+      "description": "Diode mixer .pss + .pac conversion gain (sidebands -1, 0, +1 at 1.1 MHz)",
+      "status": "PASS",
+      "ts_time_s": 0.01397779118269682,
+      "ng_time_s": null,
+      "speedup": null,
+      "ng_note": "N/A (no native RF)",
+      "accuracy": "21 sidebands (SB0=0.020, SB-1=0.020)",
+      "metrics": {
+        "sidebands": 21,
+        "sb0": 0.020341695700841086,
+        "sb_m1": 0.020341695700841086
+      }
+    },
+    {
+      "name": "rf_bjt_lna_hb",
+      "category": "RF Periodic & Nonlinear",
+      "analysis": "hb",
+      "description": "Common-emitter BJT RF LNA .hb (100 MHz fundamental + HD2/HD3 harmonics)",
+      "status": "PASS",
+      "ts_time_s": 0.00615212507545948,
+      "ng_time_s": null,
+      "speedup": null,
+      "ng_note": "N/A (no native RF)",
+      "accuracy": "vs settled DFT: max dH=2.98e-04 V (H1=15.5mV, H2=3.41mV)",
+      "metrics": {
+        "max_v": 0.0002978439754702123,
+        "harmonics_v": [
+          6.050235336914427e-20,
+          0.015490606749641695,
+          0.0034107494247532476,
+          0.0004994689794542985
+        ]
+      }
+    },
+    {
+      "name": "rf_twotone_hbnoise",
+      "category": "RF Periodic & Nonlinear",
+      "analysis": "hbnoise",
+      "description": "Incommensurate 2-tone mixer .hb (10 MHz + 11.123 MHz) + .hbnoise folded noise",
+      "status": "PASS",
+      "ts_time_s": 7.61943629081361,
+      "ng_time_s": null,
+      "speedup": null,
+      "ng_note": "N/A (no native RF)",
+      "accuracy": "5 offset freqs (1kHz: 2.88e-09 V/rtHz)",
+      "metrics": {
+        "n_freqs": 5,
+        "onoise_1khz": 2.8788513383009938e-09
+      }
+    },
+    {
+      "name": "rf_lc_vco_pss_pnoise",
+      "category": "RF Periodic & Nonlinear",
+      "analysis": "pss_pnoise",
+      "description": "Autonomous LC oscillator .pss (oscillation frequency) + .pnoise phase noise",
+      "status": "PASS",
+      "ts_time_s": 0.03219958394765854,
+      "ng_time_s": null,
+      "speedup": null,
+      "ng_note": "N/A (no native RF)",
+      "accuracy": "f_osc=5.032 MHz (err 0.01%), pnoise[1kHz]=2.56e-14",
+      "metrics": {
+        "f_osc_hz": 5032267.958657027,
+        "f_err_pct": 0.012979575168399399,
+        "pnoise_1khz": 2.5584493769292572e-14
+      }
+    }
+  ]
+}

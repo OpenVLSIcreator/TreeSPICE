@@ -58,6 +58,7 @@ Public API: `engine_api/` (`ISimulationEngine`, `SimulationSession`).
 
 ## Documentation
 
+- [Public Benchmark Suite (28 circuits vs ngspice-47 KLU)](bench/public_suite/README.md)
 - [Graduate Solver Course (Math & Code Deep-Dive)](docs/graduate-solver-course.md)
 - [Datasets & OSDI Model Setup](docs/datasets.md)
 
