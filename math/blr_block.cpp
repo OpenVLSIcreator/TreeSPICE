@@ -31,6 +31,11 @@ BlrTile compressBlrTile(const double* data, int m, int n, double relTol) {
             frob2 += v * v;
         }
     }
+    if (!std::isfinite(frob2)) {
+        t.rank = -1;
+        t.dense.assign(data, data + (size_t)m * n);
+        return t;
+    }
     if (!(frob2 > 0.0)) {
         t.rank = 0;
         return t;

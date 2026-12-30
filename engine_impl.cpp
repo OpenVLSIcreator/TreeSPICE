@@ -242,7 +242,7 @@ static void keepColumns(const KeptColumns& k, WaveformDataPoint& p, size_t fullN
         if (v.size() != full) return;
         std::vector<double> out;
         out.reserve(idx.size());
-        for (int i : idx) out.push_back(i < (int)v.size() ? v[i] : 0.0);
+        for (int i : idx) out.push_back((i >= 0 && i < (int)v.size()) ? v[i] : 0.0);
         v = std::move(out);
     };
     pick(p.nodeVoltages, k.nodes, fullNodes);
@@ -1431,12 +1431,27 @@ SimulationResponseDTO SessionImpl::runDisto(const SimulationRequestDTO& req, con
             r.errorDetail = d.error;
             r.converged = d.error.empty();
             if (r.converged) {
+                const KeptColumns k = keptColumns(parsed, sim);
+                const size_t fullNodes = static_cast<size_t>(parsed.netlist.numGlobalNodes);
                 nameColumns(r, parsed, sim);
                 const size_t cols = r.nodeNames.size() + r.branchNames.size();
                 auto trim = [&](std::vector<std::vector<std::complex<double>>>& src) {
                     std::vector<std::vector<std::complex<double>>> out;
                     out.reserve(src.size());
-                    for (auto& row : src) out.emplace_back(row.begin(), row.begin() + std::min(cols, row.size()));
+                    for (auto& row : src) {
+                        if (k.all) {
+                            out.emplace_back(row.begin(), row.begin() + std::min(cols, row.size()));
+                        } else {
+                            std::vector<std::complex<double>> picked;
+                            picked.reserve(k.nodes.size() + k.branches.size());
+                            for (int ni : k.nodes) picked.push_back((ni >= 0 && (size_t)ni < row.size()) ? row[ni] : std::complex<double>{0.0, 0.0});
+                            for (int bi : k.branches) {
+                                const size_t idx = fullNodes + (size_t)bi;
+                                picked.push_back((bi >= 0 && idx < row.size()) ? row[idx] : std::complex<double>{0.0, 0.0});
+                            }
+                            out.push_back(std::move(picked));
+                        }
+                    }
                     return out;
                 };
                 r.extended.hasDisto = true;

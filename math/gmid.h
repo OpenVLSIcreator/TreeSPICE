@@ -36,7 +36,7 @@ struct GmidSizeResult {
 class GmidTable {
 public:
     void clear() { pts_.clear(); }
-    void setGeometry(double widthM, double lengthM) { refW_ = widthM; refL_ = lengthM; }
+    void setGeometry(double widthM, double lengthM);
     void addSample(double vgs, double id, double gm, double gds, double cgg);
     void finalize();  // sorts by decreasing gm/Id (weak -> strong inversion)
 

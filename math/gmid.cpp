@@ -5,6 +5,12 @@
 
 namespace acutesim {
 
+void GmidTable::setGeometry(double widthM, double lengthM) {
+    if (widthM > 0.0) refW_ = widthM;
+    if (lengthM > 0.0) refL_ = lengthM;
+    for (auto& p : pts_) p.jd = p.id / refW_;
+}
+
 void GmidTable::addSample(double vgs, double id, double gm, double gds, double cgg) {
     if (!(id > 0.0) || !(gm > 0.0) || !(refW_ > 0.0)) return;
     GmidPoint p;

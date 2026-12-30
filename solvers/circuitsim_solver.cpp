@@ -3445,7 +3445,7 @@ CircuitSim::DistoResult CircuitSim::solveDisto(TensorNetlist &netlist, const std
     for (int i = 0; i < nn; ++i)
       peakV = std::max(peakV, std::abs(X1a[i]) + (twoTone ? std::abs(X1b[i]) : 0.0));
     const double eps = peakV > 0.0 ? std::min(1.0, 5e-3 / peakV) : 1e-3;
-    const double inv12e2 = 1.0 / (12.0 * eps * eps);
+    const double inv24e2 = 1.0 / (24.0 * eps * eps);  // 1/2! * (1/(12*eps^2)) for exact 2nd-order Volterra term
     const double inv12e3 = 1.0 / (12.0 * eps * eps * eps);
 
     const int N1 = twoTone ? 8 : 16;
@@ -3473,8 +3473,8 @@ CircuitSim::DistoResult CircuitSim::solveDisto(TensorNetlist &netlist, const std
           return r;
         }
         for (int i = 0; i < n; ++i) {
-          I2[i] = (16.0 * (fp[i] + fm[i]) - (f2p[i] + f2m[i]) - 30.0 * f0[i]) * inv12e2;
-          Q2[i] = (16.0 * (qp[i] + qm[i]) - (q2p[i] + q2m[i]) - 30.0 * q0[i]) * inv12e2;
+          I2[i] = (16.0 * (fp[i] + fm[i]) - (f2p[i] + f2m[i]) - 30.0 * f0[i]) * inv24e2;
+          Q2[i] = (16.0 * (qp[i] + qm[i]) - (q2p[i] + q2m[i]) - 30.0 * q0[i]) * inv24e2;
         }
         addScaled(rhs20, I2, Q2, 0.0, invN);
         addScaled(rhs2a, I2, Q2, 2.0 * w1, 2.0 * invN * em2_1);

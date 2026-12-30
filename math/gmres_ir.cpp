@@ -89,12 +89,14 @@ GmresIRResult runGmresCycle(const Csr_matrix& A,
         if constexpr (std::is_same_v<Scalar, float>) csrMatvecF32(A, Z[j], w);
         else csrMatvec(A, Z[j], w);
 
-        // Modified Gram-Schmidt with one reorthogonalization pass for robustness in FP32.
-        for (int i = 0; i <= j; ++i) {
-            double hij = 0.0;
-            for (int k = 0; k < n; ++k) hij += static_cast<double>(w[k]) * static_cast<double>(V[i][k]);
-            H[i][j] += hij;
-            for (int k = 0; k < n; ++k) w[k] = static_cast<Scalar>(static_cast<double>(w[k]) - hij * static_cast<double>(V[i][k]));
+        // Modified Gram-Schmidt with full second reorthogonalization pass for FP32 robustness.
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int i = 0; i <= j; ++i) {
+                double hij = 0.0;
+                for (int k = 0; k < n; ++k) hij += static_cast<double>(w[k]) * static_cast<double>(V[i][k]);
+                H[i][j] += hij;
+                for (int k = 0; k < n; ++k) w[k] = static_cast<Scalar>(static_cast<double>(w[k]) - hij * static_cast<double>(V[i][k]));
+            }
         }
         double wn2 = 0.0;
         for (int k = 0; k < n; ++k) wn2 += static_cast<double>(w[k]) * static_cast<double>(w[k]);
