@@ -62,7 +62,11 @@ int main() {
 
     // 3. TREESPICE_SOLVER=gmres_ir live contraction-solver integration check.
     {
+#ifdef _WIN32
+        _putenv_s("TREESPICE_SOLVER", "gmres_ir");
+#else
         setenv("TREESPICE_SOLVER", "gmres_ir", 1);
+#endif
         const int n = 25;
         MatrixConstructor mc;
         mc.setDimensions(n, n);

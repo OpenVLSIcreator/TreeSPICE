@@ -68,10 +68,12 @@ target_compile_features(acutesim_engine_objects PUBLIC cxx_std_17)
 target_compile_definitions(acutesim_engine_objects PRIVATE TREESPICE_VERSION="${TREESPICE_VERSION}")
 
 # === HARDENING: Symbol Visibility Discipline ===
-target_compile_options(acutesim_engine_objects PRIVATE
-    -fvisibility=hidden
-    -fvisibility-inlines-hidden
-)
+if(NOT MSVC)
+    target_compile_options(acutesim_engine_objects PRIVATE
+        -fvisibility=hidden
+        -fvisibility-inlines-hidden
+    )
+endif()
 
 # No -ffast-math: it implies -ffinite-math-only, which deletes every
 # isnan/isfinite guard in the solver (NaN results were reported as converged),

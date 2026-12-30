@@ -14,6 +14,9 @@
 #include <queue>
 #include <tuple>
 #include <string>
+#ifdef _WIN32
+#include <malloc.h>
+#endif
 
 #if defined(__aarch64__)
 #include <arm_neon.h>
@@ -575,14 +578,26 @@ struct AlignedBuffer {
     AlignedBuffer() = default;
     AlignedBuffer(const AlignedBuffer&) = delete;
     AlignedBuffer& operator=(const AlignedBuffer&) = delete;
-    ~AlignedBuffer() { std::free(ptr); }
+    ~AlignedBuffer() {
+#ifdef _WIN32
+        _aligned_free(ptr);
+#else
+        std::free(ptr);
+#endif
+    }
     double* ensure(size_t count) {
         if (count <= cap) return ptr;
         void* raw = nullptr;
         size_t bytes = count * sizeof(double);
         if (bytes < 128) bytes = 128;
+#ifdef _WIN32
+        raw = _aligned_malloc(bytes, 128);
+        if (!raw) throw std::bad_alloc();
+        _aligned_free(ptr);
+#else
         if (posix_memalign(&raw, 128, bytes) != 0 || !raw) throw std::bad_alloc();
         std::free(ptr);
+#endif
         ptr = static_cast<double*>(raw);
         cap = count;
         return ptr;

@@ -36,8 +36,12 @@ static void testTwoToneHbMixer() {
         ".model DMOD D(IS=1e-14 N=1.0)\n"
         ".end\n";
     auto runMode = [&](const char* mode) {
+#ifdef _WIN32
+        _putenv_s("TREESPICE_HB", mode ? mode : "");
+#else
         if (mode) setenv("TREESPICE_HB", mode, 1);
         else unsetenv("TREESPICE_HB");
+#endif
         SPICEParser parser;
         auto parsed = parser.parse(deck, "");
         check(parsed.success, "parse 2-tone mixer deck");
@@ -46,7 +50,11 @@ static void testTwoToneHbMixer() {
     };
     const auto exact = runMode(nullptr);
     const auto jfnk = runMode("jfnk");
+#ifdef _WIN32
+    _putenv_s("TREESPICE_HB", "");
+#else
     unsetenv("TREESPICE_HB");
+#endif
     check(exact.error.empty(), ("2-tone exact HB failed: " + exact.error).c_str());
     check(jfnk.error.empty(), ("2-tone JFNK HB failed: " + jfnk.error).c_str());
     if (!exact.error.empty() || !jfnk.error.empty()) return;

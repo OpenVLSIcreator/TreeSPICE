@@ -17,6 +17,25 @@
 #ifdef __APPLE__
 #include <sys/sysctl.h>
 #endif
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <immintrin.h>
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+#include <intrin.h>
+#endif
+
+inline void cpuPause() noexcept {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+    _mm_pause();
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+    __yield();
+#elif defined(__aarch64__) || defined(__arm64__)
+    asm volatile("yield" ::: "memory");
+#elif defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#else
+    std::this_thread::yield();
+#endif
+}
 
 // Persistent workers for parallelFor and barrier-parallel regions, created on first use (spawning threads per
 // level was ~15 % of a hcircuit solve). One level runs at a time; a caller that finds the pool busy (another
@@ -59,11 +78,7 @@ public:
         work();
         for (int spin = 0; spin < 1024; ++spin) {
             if (activeAtomic_.load(std::memory_order_acquire) == 0) return true;
-#if defined(__aarch64__) || defined(__arm64__)
-            asm volatile("yield" ::: "memory");
-#elif defined(__x86_64__) || defined(_M_X64)
-            __builtin_ia32_pause();
-#endif
+            cpuPause();
         }
         std::unique_lock<std::mutex> lk(m_);
         done_.wait(lk, [&] { return activeAtomic_.load(std::memory_order_acquire) == 0; });
@@ -92,11 +107,7 @@ public:
         jfn_(0);
         for (int spin = 0; spin < 1024; ++spin) {
             if (activeAtomic_.load(std::memory_order_acquire) == 0) return true;
-#if defined(__aarch64__) || defined(__arm64__)
-            asm volatile("yield" ::: "memory");
-#elif defined(__x86_64__) || defined(_M_X64)
-            __builtin_ia32_pause();
-#endif
+            cpuPause();
         }
         std::unique_lock<std::mutex> lk(m_);
         done_.wait(lk, [&] { return activeAtomic_.load(std::memory_order_acquire) == 0; });

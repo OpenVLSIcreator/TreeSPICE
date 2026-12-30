@@ -64,8 +64,12 @@ static void testHbJfnkParity() {
         ".model DMOD D(IS=1e-14 N=1.0)\n"
         ".end\n";
     auto runMode = [&](const char* mode) {
+#ifdef _WIN32
+        _putenv_s("TREESPICE_HB", mode ? mode : "");
+#else
         if (mode) setenv("TREESPICE_HB", mode, 1);
         else unsetenv("TREESPICE_HB");
+#endif
         SPICEParser parser;
         auto parsed = parser.parse(deck, "");
         check(parsed.success, "parse diode HB deck");
@@ -74,7 +78,11 @@ static void testHbJfnkParity() {
     };
     const auto exact = runMode(nullptr);
     const auto jfnk = runMode("jfnk");
+#ifdef _WIN32
+    _putenv_s("TREESPICE_HB", "");
+#else
     unsetenv("TREESPICE_HB");
+#endif
     check(exact.error.empty(), ("exact HB failed: " + exact.error).c_str());
     check(jfnk.error.empty(), ("JFNK HB failed: " + jfnk.error).c_str());
     if (!exact.error.empty() || !jfnk.error.empty()) return;
