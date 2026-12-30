@@ -1,11 +1,17 @@
 name: CI
 
-# Weekly (owner's choice), plus a manual run from the Actions tab. GitHub disables a scheduled workflow after
-# 60 days without repository activity; re-enable it there.
 on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   schedule:
     - cron: '0 6 * * 1'  # Mondays 06:00 UTC
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 # Build, engine tests and the differential test against ngspice 47 on each platform. The Xyce, IBM power-grid
 # and PDK cases need datasets kept out of the repository (datasets/, see docs/datasets.md): run_diff.py skips
