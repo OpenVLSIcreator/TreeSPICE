@@ -1,0 +1,18 @@
+* Multi-source RLC + floating current source + subcircuit source (.xf)
+.subckt stage in out gnd
+Vsub in n1 DC 0.5
+Rsub n1 out 200
+Csub out gnd 50n
+.ends
+
+V1 n_in 0 DC 1.0 AC 1
+R1 n_in mid 500
+L1 mid out 1m
+C1 out 0 100n
+R2 out 0 1k
+I1 out mid DC 0.1m
+I2 0 n_in DC 0.2m M=3
+X1 out n_sub 0 stage
+Rload n_sub 0 1k
+.xf dec 10 10 100k v(out,mid)
+.end
