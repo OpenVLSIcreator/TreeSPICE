@@ -1959,7 +1959,18 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
             if (level >= 55 && level <= 57)
                 throw std::runtime_error("model " + c->name + ": LEVEL " + std::to_string(level) + " (B3SOI) is not supported yet; B4SOI is LEVEL 10/58");
             if (!m.soiNodes.empty()) throw std::runtime_error(m.instanceName + ": expected 4 nodes (d g s b) for a LEVEL " + std::to_string(level) + " model");
-            if (!m.osdiParams.empty()) throw std::runtime_error(m.instanceName + ": parameter " + m.osdiParams.begin()->first + " is not supported yet");
+            if (!m.osdiParams.empty()) {
+                // Allow standard PDK finger-count parameter NG (>= 1) on Level 1/2/3/6 (W is already total width)
+                const auto ngIt = m.osdiParams.find("NG");
+                if (ngIt != m.osdiParams.end()) {
+                    const double ngv = ngIt->second;
+                    if (!(ngv >= 1.0 && ngv == std::floor(ngv)))
+                        throw std::runtime_error(m.instanceName + ": NG must be a positive integer");
+                    m.osdiParams.erase(ngIt);
+                }
+                if (!m.osdiParams.empty())
+                    throw std::runtime_error(m.instanceName + ": parameter " + m.osdiParams.begin()->first + " is not supported yet");
+            }
             const bool hi = level == 2 || level == 3;  // native levels 2 and 3 (mos2*.c, mos3*.c)
             if (level != 1 && level != 6 && !hi) throw std::runtime_error("model " + c->name + ": LEVEL " + std::to_string(level) + " is not supported yet");
             if (m.extra.nf != 1) throw std::runtime_error(m.instanceName + ": NF is not supported yet (level " + std::to_string(level) + ")");
