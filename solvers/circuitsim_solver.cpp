@@ -1587,7 +1587,11 @@ CircuitSim::PssResult CircuitSim::solvePss(TensorNetlist &netlist, double T, int
         stateCols.push_back(j);
       }
     }
+#ifdef ACUTESIM_THREADS_ENABLED
     if (!hasOsdi && stateCols.size() >= 2 && WorkerPool::get().parallel()) {
+#else
+    if (false) {
+#endif
       std::vector<std::string> errs(stateCols.size());
       std::vector<std::vector<double>> cols(stateCols.size(), std::vector<double>(n, 0.0));
       const int nCols = (int)stateCols.size();
