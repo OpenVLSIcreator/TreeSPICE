@@ -27,6 +27,7 @@
 #include <complex>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 
@@ -2120,6 +2121,24 @@ int main() {
         check(has("D1 p 0 CELL|D\n"), "a device names its subcircuit's own model");
         check(has("D2 p 0 CELL|BC-5\n") && has("D3 p 0 dd\n"), "a model name with other characters too, and no part of a longer name");
         check(has("M1 p 0 0 0 CELL|N w=1") && has(".model CELL|N.0 nmos") && has(".model CELL|N.1 nmos"), "and a family of bins, each bin and the family's name");
+    }
+    {   // stopAll: a transient of a thousand million steps ends as soon as another thread says so, and the next one runs again
+        SimulationRequestDTO req;
+        req.source.payload = "stop\nV1 a 0 pulse(0 1 0 1n 1n 5n 10n)\nR1 a b 1k\nC1 b 0 1p\n.tran 1p 1m\n.end\n";
+        auto engine = ISimulationEngine::create();
+        std::thread stopper([] { std::this_thread::sleep_for(std::chrono::milliseconds(100)); stopAll() = true; });
+        const auto t0 = std::chrono::steady_clock::now();
+        std::string said;
+        try {
+            const auto r = engine->createSession()->runTransient(req, {}, {});
+            said = r.converged ? "it ended by itself" : r.errorDetail;
+        } catch (const std::exception& e) { said = e.what(); }
+        stopper.join();
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        check(said.find("Cancelled") != std::string::npos && took < 2.0, "stopAll ends a transient: " + said + " after " + std::to_string(took) + " s");
+        stopAll() = false;
+        req.source.payload = "again\nV1 a 0 1\nR1 a b 1k\nR2 b 0 1k\n.op\n.end\n";
+        check(engine->createSession()->runDC(req, {}).converged, "and cleared, the engine runs on");
     }
     std::printf("\n%s (%d failure%s)\n", g_fail ? "FAILED" : "ALL PASSED", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

@@ -1,5 +1,6 @@
 #pragma once
 #include "gui_boundary_guard.h"
+#include "../engine_api/engine_callbacks.h"
 #include "../netlist/circuit.h"
 #include "../math/linalg.h"
 #include "../math/contraction_solver.h"
@@ -478,6 +479,7 @@ public:
 
   SolverResult solveLinear(const Csr_matrix& A, const std::vector<double>& b,
                            double refineAbove = 4.0 * std::numeric_limits<double>::epsilon()) {
+    if (acutesim::stopAll().load(std::memory_order_relaxed)) throw std::runtime_error("Cancelled.");
     if (execMode != ExecutionMode::GPU && A.rows > 0 && A.rows <= 48) {
       SolverResult smallRes;
       if (solveDenseSmall(A, b, refineAbove, smallRes)) return smallRes;
