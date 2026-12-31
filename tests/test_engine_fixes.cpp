@@ -2110,6 +2110,17 @@ int main() {
                       std::to_string(maxJErr) + ", maxRHS=" + std::to_string(maxRhsErr) + ")");
         }
     }
+    {   // a subcircuit's own models get names of their own, whole names only, in one pass over each line
+        int at = 0;
+        std::string all;
+        for (const auto& [n, l] : numparam::expand({{1, "t"}, {2, "X1 a cell"}, {3, ".subckt cell p"}, {4, "D1 p 0 d"}, {5, "D2 p 0 BC-5"}, {6, "D3 p 0 dd"}, {7, "M1 p 0 0 0 n w=1"},
+                                                    {8, ".model d d is=1e-14"}, {9, ".model BC-5 d is=2e-14"}, {10, ".model n.0 nmos lmin=1"}, {11, ".model n.1 nmos lmin=2"}, {12, ".ends"}}, at, 27, {}, 1, 0, 0, nullptr, nullptr))
+            all += l + "\n";
+        const auto has = [&](const char* t) { return all.find(t) != std::string::npos; };
+        check(has("D1 p 0 CELL|D\n"), "a device names its subcircuit's own model");
+        check(has("D2 p 0 CELL|BC-5\n") && has("D3 p 0 dd\n"), "a model name with other characters too, and no part of a longer name");
+        check(has("M1 p 0 0 0 CELL|N w=1") && has(".model CELL|N.0 nmos") && has(".model CELL|N.1 nmos"), "and a family of bins, each bin and the family's name");
+    }
     std::printf("\n%s (%d failure%s)\n", g_fail ? "FAILED" : "ALL PASSED", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }

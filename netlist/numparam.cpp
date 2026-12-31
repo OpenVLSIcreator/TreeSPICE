@@ -1,6 +1,7 @@
 #include "numparam.h"
 
 #include <utility>
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -715,7 +716,7 @@ private:
                 const size_t a = line.find_first_not_of(" \t"), b = a == std::string::npos ? a : line.find_first_of(" \t", a);
                 const bool element = k[0] != '.' && b != std::string::npos;
                 std::string rest = element ? line.substr(b) : line;
-                for (const auto &[from, to] : *localModels) rest = renameWord(rest, from, to);
+                rest = renameWords(rest, *localModels);
                 line = element ? line.substr(0, b) + rest : rest;
             }
             if (rng) rng->at = sc.path + k;
@@ -738,6 +739,25 @@ private:
         return out;
     }
 
+    // Every name of the map in one pass: a foundry's cell has some 60 models, each a card of 16 kB
+    static std::string renameWords(const std::string &line, const std::map<std::string, std::string> &names) {
+        std::string out;
+        out.reserve(line.size() + 64);
+        for (size_t i = 0; i < line.size();) {
+            size_t j = i;
+            while (j < line.size() && identChar(line[j])) ++j;
+            if (j > i) {
+                const auto it = names.find(upper(line.substr(i, j - i)));
+                if (it != names.end()) out += it->second;
+                else out.append(line, i, j - i);
+                i = j;
+            }
+            while (i < line.size() && !identChar(line[i])) out += line[i++];
+        }
+        for (const auto &[from, to] : names)  // a name of other characters too (BC-547) is not one word above
+            if (!std::all_of(from.begin(), from.end(), identChar)) out = renameWord(out, from, to);
+        return out;
+    }
     static std::string renameWord(const std::string &line, const std::string &from, const std::string &to) {
         std::string out;
         const std::string up = upper(line);
