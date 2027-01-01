@@ -5,6 +5,7 @@
  * This replaces the rudimentary deserialiseRequest() in engine_impl.cpp.
  */
 
+#include "../engine_api/engine_callbacks.h"
 #include "spice_parser.h"
 #include "numparam.h"
 #include "../osdi/osdi_device.h"
@@ -33,6 +34,12 @@ std::string SPICEParser::toUpper(const std::string& s) {
     std::string r = s;
     for (auto& c : r) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     return r;
+}
+
+// A line that starts with a dot, as a card tokenize() gives first: the passes that look for a few cards need not split the others
+static bool isCard(const std::string& line) {
+    const size_t at = line.find_first_not_of(" \t\n\v\f\r(),=");
+    return at != std::string::npos && line[at] == '.';
 }
 
 std::vector<std::string> SPICEParser::tokenize(const std::string& line) {
@@ -224,17 +231,22 @@ int SPICEParser::nodeIndex(const std::string& name) {
         return 0;
 
     // Inside a .subckt body node names are local to that definition
-    auto& map  = inSubckt_ ? subcktNodeMap_ : nodeMap_;
-    auto& next = inSubckt_ ? nextLocalNode_ : nextNode_;
-    auto it = map.find(upper);
-    if (it != map.end()) {
-        if (!noAnalogRef_) (inSubckt_ ? analogLocal_[subcktName_] : analogTop_).insert(it->second);
-        return it->second;
+    if (!inSubckt_) {  // (a large circuit's nodes, each named many times: looked up by hash, and kept in nodeMap_ in order)
+        const auto [at, isNew] = nodeSeen_.try_emplace(std::move(upper), nextNode_);
+        if (isNew) {
+            const auto had = nodeMap_.emplace(at->first, nextNode_);
+            if (had.second) ++nextNode_; else at->second = had.first->second;  // (put there by another way: a cell's .global)
+        }
+        if (!noAnalogRef_) analogTop_.insert(at->second);
+        return at->second;
     }
-    if (inSubckt_ && globals_.count(upper)) subcktGlobals_[subcktName_][next] = upper;  // see expandInstance
-    map[upper] = next;
-    if (!noAnalogRef_) (inSubckt_ ? analogLocal_[subcktName_] : analogTop_).insert(next);
-    return next++;
+    const auto [it, isNew] = subcktNodeMap_.emplace(upper, nextLocalNode_);
+    if (isNew) {
+        if (globals_.count(upper)) subcktGlobals_[subcktName_][nextLocalNode_] = upper;  // see expandInstance
+        ++nextLocalNode_;
+    }
+    if (!noAnalogRef_) analogLocal_[subcktName_].insert(it->second);
+    return it->second;
 }
 
 // ============================================================================
@@ -244,29 +256,17 @@ int SPICEParser::nodeIndex(const std::string& name) {
 std::vector<std::pair<int, std::string>> SPICEParser::preprocessLines(
     const std::string& text)
 {
-    // Split into raw lines, merge continuation lines ('+' prefix)
-    std::vector<std::pair<int, std::string>> raw;
-    {
-        std::istringstream stream(text);
-        std::string line;
-        int lineNum = 0;
-        while (std::getline(stream, line)) {
-            ++lineNum;
-            raw.push_back({lineNum, line});
-        }
-    }
-
-    std::vector<std::pair<int, std::string>> merged;
-    for (size_t i = 0; i < raw.size(); ++i) {
-        auto& [num, line] = raw[i];
-
+    std::istringstream stream(text);
+    std::string line;
+    std::vector<std::pair<int, std::string>> merged;  // continuation lines ('+' prefix) joined
+    for (int num = 1; std::getline(stream, line); ++num) {
         // Strip inline comment (';')
         auto semiPos = line.find(';');
         if (semiPos != std::string::npos)
             line = line.substr(0, semiPos);
         // and '$' after a space or a comma, outside quotes (ngspice's rule; SkyWater's files say a value's unit so)
         char quote = 0;
-        for (size_t c = 0; c < line.size(); ++c) {
+        for (size_t c = line.find('$') == std::string::npos ? line.size() : 0; c < line.size(); ++c) {
             if (quote) { if (line[c] == quote) quote = 0; }
             else if (line[c] == '"' || line[c] == '\'') quote = line[c];
             else if (line[c] == '$' && (c == 0 || line[c - 1] == ' ' || line[c - 1] == '\t' || line[c - 1] == ',')) { line.resize(c); break; }
@@ -289,7 +289,7 @@ std::vector<std::pair<int, std::string>> SPICEParser::preprocessLines(
             continue;
         }
 
-        merged.push_back({num, line});
+        merged.push_back({num, std::move(line)});
     }
     return merged;
 }
@@ -354,6 +354,9 @@ static std::string alterKey(const std::string& line, bool& isParam, std::pair<st
     return "elem:" + alterLower(f[0]);
 }
 std::vector<std::string> SPICEParser::splitAlter(const std::string& netlistText) {
+    bool any = false;  // (a netlist of millions of lines is not read a second time to find there is none)
+    for (size_t at = 0; !any && (at = netlistText.find('.', at)) != std::string::npos; ++at) any = alterUpper(netlistText.substr(at, 6)) == ".ALTER";
+    if (!any) return {netlistText};
     // First raw line is the title card even if blank or a comment.
     std::string titleLine;
     { std::istringstream in(netlistText); std::getline(in, titleLine); while (!titleLine.empty() && (titleLine.back() == '\r' || titleLine.back() == '\n')) titleLine.pop_back(); }
@@ -606,6 +609,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
     ambientK_ = tempC + 273.15;
     mult_ = 1.0;
     nodeMap_.clear();
+    nodeSeen_.clear();
     nextNode_ = 1;
     inSubckt_ = false;
     subcktName_.clear();
@@ -682,7 +686,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
         lines = replaceFreq(std::move(lines));  // before numparam, as ngspice: the braces are FREQ's
         // .step and .meas are taken out before numparam sees them: their 'expr' and bare words are theirs
         lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const std::pair<int, std::string>& nl) {
-            if (nl.first == 1) return false;
+            if (nl.first == 1 || !isCard(nl.second)) return false;
             const auto w = splitTop(nl.second);
             if (w.empty()) return false;
             const std::string k = toUpper(w[0]);
@@ -698,6 +702,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
         }), lines.end());
         double circuitC = std::isnan(tempC) ? 27.0 : tempC;  // TEMPER: the last .temp / .options temp card, else 27
         for (const auto& [n, l] : lines) {
+            if (!isCard(l)) continue;
             const auto t = tokenize(l);
             if (std::isnan(tempC) && !t.empty() && toUpper(t[0]) == ".TEMP" && t.size() > 1) try { circuitC = parseValue(t[1]); } catch (...) {}
             if (std::isnan(tempC) && !t.empty() && (toUpper(t[0]) == ".OPTIONS" || toUpper(t[0]) == ".OPTION"))
@@ -709,7 +714,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
         bool drawn = false;
         for (auto& [n, l] : lines) {
             static const std::regex file(R"x(\bdraws\s*=\s*("[^"]*"|\S+))x", std::regex::icase);
-            if (std::smatch m; toUpper(l.substr(0, 7)) == ".OPTION" && std::regex_search(l, m, file)) {
+            if (std::smatch m; isCard(l) && toUpper(l.substr(0, 7)) == ".OPTION" && std::regex_search(l, m, file)) {
                 incLine = n;
                 std::string path = m[1];
                 if (path.front() == '"') path = path.substr(1, path.size() - 2);
@@ -720,6 +725,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                 drawn = true;
                 l = std::string(m.prefix()) + std::string(m.suffix());
             }
+            if (!isCard(l)) continue;
             const auto t = tokenize(l);
             if (t.empty() || (toUpper(t[0]) != ".OPTIONS" && toUpper(t[0]) != ".OPTION")) continue;
             for (size_t i = 1; i < t.size(); ++i) {
@@ -744,7 +750,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
 
     // .param values are global in SPICE: resolve them before any card uses one
     for (const auto& [lineNum, line] : lines) {
-        if (lineNum == 1) continue;
+        if (lineNum == 1 || !isCard(line)) continue;
         auto tok = tokenize(line);
         if (!tok.empty() && toUpper(tok[0]) == ".GLOBAL")  // global in every .subckt, wherever declared
             for (size_t i = 1; i < tok.size(); ++i) globals_.insert(toUpper(tok[i]));
@@ -785,6 +791,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
         if (tok.empty()) continue;
 
         result_.linesProcessed++;
+        if (result_.linesProcessed % 4096 == 0 && stopAll().load(std::memory_order_relaxed)) return fail(lineNum, "Cancelled.");  // (a netlist of millions of lines)
         std::string keyword = toUpper(tok[0]);
 
         try {
@@ -841,6 +848,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                             continue;
                         }
                         if (k == "HIER") { flatten_ = kv ? v == 0.0 : false; if (kv) ++i; continue; }  // S3: the quotient circuit
+                        if (k == "FAST") { env.fast = !kv || v != 0.0; if (kv) ++i; continue; }
                         if (k == "SEED" || k == "LHS" || k == "SAMPLE") { if (i + 1 < tok.size()) ++i; continue; }  // numparam::expand's generator: read before
                         if (k.rfind("SAVECURRENTS", 0) == 0) { result_.saveCurrents = !kv || v != 0.0; if (kv) ++i; continue; }  // ngspice's _bsim3, _bsim4 and _mos1 forms alike
                         if (k == "SAVEDEVICES") {
@@ -1343,7 +1351,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
     // the width the bin's own equations take), and on a shared edge the card defined last wins (its model list is newest-first).
     auto mosCard = [&](const Mosfet& m) -> const ModelCard* {
         const std::string name = toUpper(m.modelName);
-        if (modelCards_.count(name)) return card(m.modelName);
+        if (const auto own = modelCards_.find(name); own != modelCards_.end()) return &own->second;
         constexpr double eps = 1e-9;
         const double w = binPerFinger_ ? m.w / std::max(1, m.extra.nf) : m.w;
         const ModelCard* best = nullptr;
@@ -1652,7 +1660,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
     // A top-level device's real parameters for .sens: what its card gives, plus instance W/L as given
     auto sensList = [&](const TensorBlock& blk, const std::string& inst, const ModelCard& c,
                         const std::map<std::string, double>* given = nullptr) {
-        if (&blk != &result_.netlist.globalBlock) return;
+        if (&blk != &result_.netlist.globalBlock || !(result_.hasSens || result_.hasDcMatch)) return;
         auto add = [&](const std::string& k, double v, bool model) {
             if (v == 0.0) ++result_.sensZeroParams;
             else result_.sensParams.push_back({toUpper(inst), k, model, v});
@@ -1774,6 +1782,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
         o.model = model;
         return o;
     };
+    std::map<std::pair<const ModelCard*, std::map<std::string, double>>, std::shared_ptr<osdi::Model>> bsimModels;  // by card and what the instance gives
     auto resolveBlock = [&](TensorBlock& blk) {
         // BSIM4 (LEVEL=54 or 14) and BSIM3 (LEVEL=49 or 8) cards, ngspice's native models, run on the OSDI
         // bsim4va / bsim3_va (OpenVAF, loaded from TREESPICE_OSDI_PATH as bsim4.osdi / bsim3.osdi when needed).
@@ -1788,6 +1797,19 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                 throw std::runtime_error(m.instanceName + ": TEMP/DTEMP on a " + tag + " device is not supported yet");
             if (family != 10 && !m.soiNodes.empty())
                 throw std::runtime_error(m.instanceName + ": expected 4 nodes (d g s b) for a " + tag + " model");
+            auto given = m.given;  // geometry, then what only the OSDI model knows (BSIM-SOI SOIMOD, RTH0, ...)
+            given.insert(m.osdiParams.begin(), m.osdiParams.end());
+            OsdiDevice o;
+            o.instanceName = m.instanceName;
+            o.modelName = c.name;
+            o.nodes = {m.drain, m.gate, m.source, m.body};
+            o.nodes.insert(o.nodes.end(), m.soiNodes.begin(), m.soiNodes.end());
+            if (m.extra.mult != 1.0) o.params.push_back({"m", m.extra.mult});
+            auto& model = bsimModels[{&c, given}];
+            if (model && &c != &sensCard_) {  // (that one changes from device to device)
+                o.model = model;
+                return o;
+            }
             if (!osdi::findModule(module)) osdi::loadLibrary(v3 ? "bsim3.osdi" : family == 4 ? "bsim4.osdi" : "bsimsoi.osdi");
             std::map<std::string, double> p;
             for (const auto& [k, v] : c.params)  // binning bounds select the card; LEVEL names it
@@ -1812,16 +1834,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                     p["RD"] = rsh * p["NRD"]; p["RS"] = rsh * p["NRS"]; p["RDC"] = 0.0; p["RSC"] = 0.0;
                 }
             }
-            std::string key = toUpper(c.name);
-            auto given = m.given;  // geometry, then what only the OSDI model knows (BSIM-SOI SOIMOD, RTH0, ...)
-            given.insert(m.osdiParams.begin(), m.osdiParams.end());
-            for (const auto& [k, v] : given) {
-                if (k == "NF" && v == 1.0) continue;
-                p[k] = v;
-                std::ostringstream kv;
-                kv << " " << k << "=" << std::setprecision(17) << v;
-                key += kv.str();
-            }
+            for (const auto& [k, v] : given) if (!(k == "NF" && v == 1.0)) p[k] = v;
             // ponytail: ngspice runs VERSION < 4.6 cards on BSIM4v5, whose junction saturation current is 1e-14 A
             // when the effective area and perimeter are both <= 0; bsim4va (4.8) leaves it 0, so a forward-biased
             // body draws nothing. An area giving 1e-14 A at this temperature (b4temp TEMPMOD 0) stands in for
@@ -1848,14 +1861,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                 if (s) { if (!d && !p.count("CJD")) p["CJD"] = cjs; p["CJS"] = 0.0; }
                 if (d) p["CJD"] = 0.0;
             }
-            auto& model = osdiModels_[key];
-            if (!model) model = std::make_shared<osdi::Model>(osdi::findModule(module), c.name, p);
-            OsdiDevice o;
-            o.instanceName = m.instanceName;
-            o.modelName = c.name;
-            o.nodes = {m.drain, m.gate, m.source, m.body};
-            o.nodes.insert(o.nodes.end(), m.soiNodes.begin(), m.soiNodes.end());
-            if (m.extra.mult != 1.0) o.params.push_back({"m", m.extra.mult});
+            model = std::make_shared<osdi::Model>(osdi::findModule(module), c.name, p);
             o.model = model;
             return o;
         };
@@ -1925,6 +1931,8 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
             cap.m = 1.0;
         }
         std::vector<Mosfet> level1;
+        level1.reserve(blk.mosfets.size());
+        std::map<std::pair<const ModelCard*, double>, Mosfet::Card> worked;  // a level 1-6 card at a temperature
         for (auto& m : blk.mosfets) {
             const bool icGiven = !std::isnan(m.ic[0]) || !std::isnan(m.ic[1]) || !std::isnan(m.ic[2]);
             auto native = [&](const char* what) {
@@ -1971,6 +1979,18 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                 if (!m.osdiParams.empty())
                     throw std::runtime_error(m.instanceName + ": parameter " + m.osdiParams.begin()->first + " is not supported yet");
             }
+            const double T = instK(m.inst), lmin = levelIn == 9 ? 1e-6 : 0.0;
+            auto fits = [&] {
+                if (!(m.l - 2.0 * m.card.ld + m.card.xl > lmin && m.w - 2.0 * m.card.wd + m.card.xw > lmin))
+                    throw std::runtime_error(m.instanceName + ": effective L (L - 2*LD + XL) and W (W - 2*WD + XW) must be > " +
+                                             (levelIn == 9 ? std::string("1 um (LEVEL 9)") : std::string("0")));
+            };
+            if (const auto known = worked.find({c, T}); known != worked.end() && m.extra.nf == 1) {  // (a million devices of two cards)
+                m.card = known->second;
+                fits();
+                level1.push_back(std::move(m));
+                continue;
+            }
             const bool hi = level == 2 || level == 3;  // native levels 2 and 3 (mos2*.c, mos3*.c)
             if (level != 1 && level != 6 && !hi) throw std::runtime_error("model " + c->name + ": LEVEL " + std::to_string(level) + " is not supported yet");
             if (m.extra.nf != 1) throw std::runtime_error(m.instanceName + ": NF is not supported yet (level " + std::to_string(level) + ")");
@@ -2013,7 +2033,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
             k.phi = c->get("PHI", 0.6); k.is = c->get("IS", 1e-14); k.ld = c->get("LD", 0.0);
             k.js = c->get("JS", 0.0); k.kf = c->get("KF", 0.0); k.af = c->get("AF", 1.0);
             if (k.kf != 0.0 && !(k.tox > 0.0)) throw std::runtime_error("model " + c->name + ": KF needs TOX (flicker noise divides by the oxide capacitance)");
-            const double Tn = c->get("TNOM", tnomC_) + 273.15, T = instK(m.inst);
+            const double Tn = c->get("TNOM", tnomC_) + 273.15;
             if (hi) {
                 k.mu = c->get("UO", c->get("U0", 600.0)) * 1e-4;
                 k.nfs = c->get("NFS", 0.0); k.delta = c->get("DELTA", 0.0); k.xj = c->get("XJ", 0.0); k.vmax = c->get("VMAX", 0.0);
@@ -2043,10 +2063,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
             k.cbd = c->get("CBD", 0.0); k.cbs = c->get("CBS", 0.0); k.cj = c->get("CJ", 0.0);
             k.cjsw = c->get("CJSW", 0.0); k.mj = c->get("MJ", 0.5); k.mjsw = c->get("MJSW", hi ? 0.33 : 0.5);  // mos2set / mos3set grade the sidewall 0.33, mos1set 0.5
             k.pb = c->get("PB", 0.8); k.fc = c->get("FC", 0.5);
-            const double lmin = levelIn == 9 ? 1e-6 : 0.0;
-            if (!(m.l - 2.0 * k.ld + k.xl > lmin && m.w - 2.0 * k.wd + k.xw > lmin))
-                throw std::runtime_error(m.instanceName + ": effective L (L - 2*LD + XL) and W (W - 2*WD + XW) must be > " +
-                                         (levelIn == 9 ? std::string("1 um (LEVEL 9)") : std::string("0")));
+            fits();
             if (!(k.mj < 1.0 && k.mjsw < 1.0 && k.pb > 0.0 && k.fc < 1.0))
                 throw std::runtime_error("model " + c->name + ": needs MJ, MJSW < 1, PB > 0, FC < 1");
             // mos1temp: KP/T^1.5, PHI, VTO (via the flat-band voltage), IS and the junctions at the instance temperature
@@ -2070,7 +2087,8 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                 }
             }
             k.vt = devtemp::vt(T);
-            level1.push_back(m);
+            if (c != &sensCard_) worked[{c, T}] = k;  // (that one changes from device to device)
+            level1.push_back(std::move(m));
         }
         blk.mosfets = std::move(level1);
         // Diode and BJT at the instance temperature (ngspice diotemp / bjttemp, TLEV = TLEVC = 0): IS with EG and XTI,
@@ -2479,7 +2497,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
         return fail(it == cardLine_.end() ? lines.back().first : it->second, what);
     }
 
-    return result_;
+    return std::move(result_);  // (a parser is used once at a time: parse() starts by clearing it)
 }
 
 // ============================================================================
@@ -2839,31 +2857,20 @@ void SPICEParser::parseMosfet(const std::vector<std::string>& tok, TensorBlock& 
             continue;
         }
         if (i + 1 >= tok.size()) throw std::runtime_error(tok[0] + ": parameter " + upper + " has no value");
-        const double s = scale_;
-        if (upper == "W")        m.w = parseValue(tok[++i]) * s;
-        else if (upper == "L")   m.l = parseValue(tok[++i]) * s;
-        else if (upper == "AD")  m.geo.ad = parseValue(tok[++i]) * s * s;
-        else if (upper == "AS")  m.geo.as = parseValue(tok[++i]) * s * s;
-        else if (upper == "PD")  m.geo.pd = parseValue(tok[++i]) * s;
-        else if (upper == "PS")  m.geo.ps = parseValue(tok[++i]) * s;
-        else if (upper == "NRD") m.geo.nrd = parseValue(tok[++i]);
-        else if (upper == "NRS") m.geo.nrs = parseValue(tok[++i]);
-        else if (upper == "SA")  m.geo.sa = parseValue(tok[++i]) * s;
-        else if (upper == "SB")  m.geo.sb = parseValue(tok[++i]) * s;
-        else if (upper == "SD")  m.geo.sd = parseValue(tok[++i]) * s;
-        else if (upper == "NF")  m.extra.nf = (int)std::lround(parseValue(tok[++i]));
-        else if (upper == "TEMP" || upper == "DTEMP") { (upper == "TEMP" ? m.inst.temp : m.inst.dtemp) = parseValue(tok[++i]); continue; }
-        else if (upper == "M" || upper == "MULT") m.extra.mult = parseValue(tok[++i]);
-        else { m.osdiParams[upper] = parseValue(tok[++i]); continue; }  // checked where the model is known
-        if (upper != "M" && upper != "MULT") {  // as written (scaled): a BSIM4 device gets exactly these
-            const std::map<std::string, double> v = {{"W", m.w}, {"L", m.l}, {"AD", m.geo.ad}, {"AS", m.geo.as},
-                {"PD", m.geo.pd}, {"PS", m.geo.ps}, {"NRD", m.geo.nrd}, {"NRS", m.geo.nrs}, {"SA", m.geo.sa},
-                {"SB", m.geo.sb}, {"SD", m.geo.sd}, {"NF", (double)m.extra.nf}};
-            m.given[upper] = v.at(upper);
-        }
+        if (upper == "TEMP" || upper == "DTEMP") { (upper == "TEMP" ? m.inst.temp : m.inst.dtemp) = parseValue(tok[++i]); continue; }
+        if (upper == "M" || upper == "MULT") { m.extra.mult = parseValue(tok[++i]); continue; }
+        if (upper == "NF") { m.extra.nf = (int)std::lround(parseValue(tok[++i])); m.given[upper] = m.extra.nf; continue; }
+        struct Length { const char* name; double* value; int scaled; };  // by .option scale, or its square
+        const Length lengths[] = {{"W", &m.w, 1}, {"L", &m.l, 1}, {"AD", &m.geo.ad, 2}, {"AS", &m.geo.as, 2}, {"PD", &m.geo.pd, 1}, {"PS", &m.geo.ps, 1},
+                                  {"NRD", &m.geo.nrd, 0}, {"NRS", &m.geo.nrs, 0}, {"SA", &m.geo.sa, 1}, {"SB", &m.geo.sb, 1}, {"SD", &m.geo.sd, 1}};
+        const auto one = std::find_if(std::begin(lengths), std::end(lengths), [&](const Length& l) { return upper == l.name; });
+        if (one == std::end(lengths)) { m.osdiParams[upper] = parseValue(tok[++i]); continue; }  // checked where the model is known
+        *one->value = parseValue(tok[++i]);
+        for (int k = 0; k < one->scaled; ++k) *one->value *= scale_;
+        m.given[upper] = *one->value;  // as written (scaled): a BSIM4 device gets exactly these
     }
     if (!(m.l > 0.0) || !(m.w > 0.0)) throw std::runtime_error(tok[0] + ": W and L must be > 0");
-    blk.mosfets.push_back(m);
+    blk.mosfets.push_back(std::move(m));
 }
 
 // Q<name> <nc> <nb> <ne> [<ns>] <modelName> [area] [OFF]   (params from .model in parse())

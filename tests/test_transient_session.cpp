@@ -9,10 +9,14 @@
 #include "engine_api/simulation_session.h"
 #include "physics/circuitsim.h"
 #include "netlist/spice_parser.h"
+#include "math/worker_pool.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace acutesim;
@@ -107,6 +111,34 @@ int main() {
         const double period = n >= 4 ? (rises[n - 1] - rises[1]) / (n - 2) : 0;  // skips the 0 -> 0.6 start-up
         std::printf("  period %.4g s vs analytic %.4g s (%zu cycles)\n", period, want, n);
         check(n >= 4 && std::abs(period - want) < 0.02 * want, "oscillation period within 2% of 2RC ln(0.6/0.4)");
+    }
+    // (d) the fast transient while another run of the same program takes the worker threads now and then: the same bits
+    {
+        std::string net = "chains\nVDD vdd 0 1.8\nVIN in 0 PULSE(0 1.8 0.1n 50p 50p 0.8n 2n)\n.model n nmos level=1 vto=0.45 kp=220u lambda=0.06 cgso=0.3n cgdo=0.3n\n.model p pmos level=1 vto=-0.45 kp=90u lambda=0.08 cgso=0.3n cgdo=0.3n\n";
+        for (int c = 0; c < 200; ++c)
+            for (int k = 0; k < 6; ++k) {
+                const std::string id = std::to_string(c) + "_" + std::to_string(k), a = k ? "c" + std::to_string(c) + "_" + std::to_string(k - 1) : "in";
+                net += "MP" + id + " c" + id + " " + a + " vdd vdd p w=2u l=0.18u\nMN" + id + " c" + id + " " + a + " 0 0 n w=1u l=0.18u\nC" + id + " c" + id + " 0 " + std::to_string(2 + c % 7) + "f\n";
+            }
+        net += ".end\n";
+        auto run = [&](std::vector<double>& out) {
+            SPICEParseResult r = SPICEParser().parse(net);
+            CircuitSim s;
+            std::string backend, why;
+            const std::string error = s.fastTransient(r.netlist, 10e-12, 2e-9, false, false, nullptr, nullptr, [&](const SolverStep& p) { out.insert(out.end(), p.nodeVoltages.begin(), p.nodeVoltages.end()); return true; }, backend, why);
+            return error + why;
+        };
+        std::vector<double> alone, beside;
+        check(run(alone).empty(), "the fast transient runs");
+        std::atomic<bool> stop{false};
+        std::thread other([&] { while (!stop) { WorkerPool::get().tryRunBarrier([](int, int, auto&&) {}); std::this_thread::sleep_for(std::chrono::microseconds(30)); } });
+        check(run(beside).empty(), "and beside another run");
+        stop = true;
+        other.join();
+        double worst = 0;
+        for (size_t i = 0; i < std::min(alone.size(), beside.size()); ++i) worst = std::max(worst, std::abs(alone[i] - beside[i]));
+        std::printf("  %zu and %zu values, %.3g V apart at most\n", alone.size(), beside.size(), worst);
+        check(alone == beside, "the fast transient has the same bits while another run takes the worker threads");
     }
     std::printf("%s\n", g_fail ? "FAILED" : "OK");
     return g_fail != 0;

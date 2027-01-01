@@ -1,3 +1,4 @@
+#include "../engine_api/engine_callbacks.h"
 #include "numparam.h"
 
 #include <utility>
@@ -437,9 +438,18 @@ std::vector<std::string> headWords(const std::string &t) {
 std::vector<std::string> words(const std::string &t) {
     return splitWords(t);
 }
+// words(t)[0], or "": what most lines of a large netlist are looked at for
+std::string firstWord(const std::string &t) {
+    size_t a = 0;
+    while (a < t.size() && std::isspace((unsigned char)t[a])) ++a;
+    size_t b = a;
+    while (b < t.size() && !std::isspace((unsigned char)t[b])) ++b;
+    return t.substr(a, b - a);
+}
 
 // {expr} and 'expr' -> number; name=<param in scope> -> name=number.
 std::string substitute(const std::string &line, Scope &sc) {
+    if (line.find_first_of("{'=") == std::string::npos) return line;  // (a transistor and its nodes)
     std::string out;
     for (size_t i = 0; i < line.size();) {
         const char c = line[i];
@@ -582,8 +592,7 @@ public:
         Lines top;
         for (size_t i = 0; i < in.size(); ++i) {  // collect .subckt bodies; the rest is the top level (both move out of in)
             errLine_ = in[i].first;
-            const auto w = words(in[i].second);
-            if (in[i].first == 1 || w.empty() || upper(w[0]) != ".SUBCKT") { top.push_back(std::move(in[i])); continue; }
+            if (in[i].first == 1 || upper(firstWord(in[i].second)) != ".SUBCKT") { top.push_back(std::move(in[i])); continue; }
             readSubckt(in, i, subckts_, nullptr);
         }
         Lines().swap(in);
@@ -599,7 +608,7 @@ public:
         }
         size_t end = out.size();  // definitions go before .end (the parser stops there)
         for (size_t i = 0; i < out.size(); ++i)
-            if (const auto w = words(out[i].second); i && !w.empty() && upper(w[0]) == ".END") { end = i; break; }
+            if (i && upper(firstWord(out[i].second)) == ".END") { end = i; break; }
         out.insert(out.begin() + (long)std::min<size_t>(1, out.size()), params.begin(), params.end());
         end += params.size();
         out.insert(out.begin() + (long)end, std::make_move_iterator(defs_.begin()), std::make_move_iterator(defs_.end()));
@@ -650,9 +659,9 @@ private:
 
     // .param name=expr ... and .func name(args) {expr}, into scope sc
     void collectParams(const std::string &l, Scope &sc, int n = 0) {
-        const auto w = words(l);
-        if (w.empty()) return;
-        const std::string k = upper(w[0]), rest = l.substr(l.find(w[0]) + w[0].size());
+        const std::string w0 = firstWord(l);
+        if (w0.empty() || w0[0] != '.') return;
+        const std::string k = upper(w0), rest = l.substr(l.find(w0) + w0.size());
         if (k == ".PARAM" || k == ".PARAMS") {
             for (auto &[name, v] : pairs(rest)) { sc.raw[name] = v; sc.line[name] = n; }
         } else if (k == ".FUNC") {
@@ -680,11 +689,12 @@ private:
         auto active = [&] { for (auto &f : ifs) if (!f.first) return false; return true; };
         for (const auto &[n, raw] : in) {
             errLine_ = n;
+            if (n % 4096 == 0 && stopAll().load(std::memory_order_relaxed)) throw std::runtime_error("Cancelled.");
             if (n == 1 && prefix.empty()) { out.push_back({n, raw}); continue; }
-            const auto w = words(raw);
-            if (w.empty()) continue;
-            const std::string k = upper(w[0]);
-            const std::string rest = raw.substr(raw.find(w[0]) + w[0].size());
+            const std::string w0 = firstWord(raw);
+            if (w0.empty()) continue;
+            const std::string k = upper(w0);
+            const std::string rest = k[0] == '.' ? raw.substr(raw.find(w0) + w0.size()) : std::string();
             if (k == ".IF") {
                 const bool on = active() && sc.evaluate(rest) != 0.0;
                 ifs.push_back({on, on});
@@ -721,7 +731,7 @@ private:
             }
             if (rng) rng->at = sc.path + k;
             if (k[0] == 'R') line = resistorAsSource(line);
-            line = isBehavioural(words(line)) ? behaviouralLine(line, sc) : substitute(line, sc);
+            line = std::strchr("BEGR", k[0]) && isBehavioural(words(line)) ? behaviouralLine(line, sc) : substitute(line, sc);
             if (k == ".MODEL" && localModels) {
                 defs_.push_back({n, line});
                 continue;

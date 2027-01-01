@@ -556,6 +556,7 @@ struct SimulationEnvironment {
     int itl1 = 100, itl2 = 50, itl4 = 0, maxord = 2;
     double minbreak = 0.0;             // s: corners closer than this to the last one landed on are stepped over; 0: ngspice's 5e-5 of the largest step
     bool gear = false;                 // .options method=gear
+    bool fast = false;                 // .options fast: transients by block relaxation with sampled transistors, on the GPU (solvers/fast_transient.cpp)
     bool bypass = true;                // .options bypass=0: no device bypass, and no per-device copy of its last evaluation
 };
 

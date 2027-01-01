@@ -2127,6 +2127,10 @@ public:
   // beginTransient return "" on success, else the error.
   std::string beginTransient(TensorNetlist &netlist, double step, bool uic, double stop = 0.0);
   // beginTransient's start once x0 is known: the reactive histories seeded from x0, the step control reset, time t0
+  // The fast transient (.options fast, solvers/fast_transient.cpp). nodes, branches: which columns of a point are
+  // filled (null: all). why: this circuit is not one it can take (and nothing was run); the result is as runTransient's.
+  std::string fastTransient(TensorNetlist &netlist, double step, double stop, bool uic, bool gpu, const std::vector<int> *nodes, const std::vector<int> *branches,
+                            const std::function<bool(const SolverStep &)> &onPoint, std::string &backend, std::string &why);
   void startTransient(TensorNetlist &netlist, const std::vector<double> &x0, bool uic, double step, double stop, double t0);
   std::string advanceTo(TensorNetlist &netlist, double tEnd,
                         const std::function<bool(const SolverStep &)> &onPoint = {});

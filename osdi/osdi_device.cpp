@@ -1,5 +1,6 @@
 #include <unordered_map>
 #include <mutex>
+#include <iostream>
 #include <map>
 #include <filesystem>
 #include "osdi_device.h"
@@ -60,8 +61,7 @@ extern "C" void treespiceOsdiLog(void *handle, char *msg, uint32_t lvl) {
     static const char *names[] = {"debug", "display", "info", "warning", "error", "fatal"};
     const uint32_t l = lvl & LOG_LVL_MASK;
     if (l >= LOG_LVL_ERR) lastError = msg ? msg : "";
-    std::fprintf(stderr, "[OSDI %s] %s: %s\n", handle ? (const char *)handle : "?", l <= 5 ? names[l] : "log",
-                 msg ? msg : "");
+    std::cerr << std::string("[OSDI ") + (handle ? (const char *)handle : "?") + "] " + (l <= 5 ? names[l] : "log") + ": " + (msg ? msg : "") + "\n";
 }
 
 // $simparam values the models may ask for (ngspice passes the same gmin).

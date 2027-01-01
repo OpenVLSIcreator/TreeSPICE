@@ -22,6 +22,7 @@
 #include <vector>
 #include <map>
 #include <set>
+#include <unordered_map>
 #include <functional>
 
 namespace xspice { struct Inst; }
@@ -240,6 +241,7 @@ private:
 
     // ── State ─────────────────────────────────────────────────────────
     std::map<std::string, int> nodeMap_;
+    std::unordered_map<std::string, int> nodeSeen_;  // the same names, for nodeIndex
     int nextNode_ = 1;
     double mult_ = 1.0;   // m= of the R, L, I, G, F or J card being parsed
 
@@ -266,7 +268,12 @@ private:
     // Nodes an analog element names (not only X ports or .subckt pins): a digital-only net that an X line
     // wired through has a node index, which must not make it analog
     bool noAnalogRef_ = false;
-    std::set<int> analogTop_, analogGlobal_;
+    struct Marks {  // a set of node numbers
+        std::vector<char> is;
+        void insert(int n) { if (n >= (int)is.size()) is.resize(std::max<size_t>(64, 2 * (size_t)n + 1), 0); is[n] = 1; }
+        size_t count(int n) const { return n >= 0 && n < (int)is.size() && is[n]; }
+        void clear() { is.clear(); }
+    } analogTop_, analogGlobal_;
     std::map<std::string, std::set<int>> analogLocal_;
     std::vector<PendingIC> pendingICs_;           // resolved once every node is known
     std::string pzNames_[4];                       // .pz node names, resolved likewise

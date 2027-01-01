@@ -163,14 +163,15 @@ bool stepIfState(std::vector<IfFrame>& stack, const std::string& kw, const std::
     return false;
 }
 
-// Active netlist lines (title line excluded), skipping constant-false .if 0 blocks and stopping at active .end.
-std::vector<std::string> activeNetlistLines(const std::string& text) {
+// The netlist's active cards (lines that start with a dot; title line excluded), skipping constant-false .if 0 blocks and stopping at active .end.
+std::vector<std::string> activeCards(const std::string& text) {
     std::vector<std::string> lines;
     std::istringstream in(text);
     std::string line;
     std::getline(in, line);  // skip title line
     std::vector<IfFrame> stack;
     while (std::getline(in, line)) {
+        if (const size_t at = line.find_first_not_of(" \t\r\v\f"); at == std::string::npos || line[at] != '.') continue;
         std::istringstream ls(line);
         std::string kw;
         ls >> kw;
@@ -188,7 +189,7 @@ std::vector<std::string> activeNetlistLines(const std::string& text) {
 // The analysis cards of the netlist (title line excluded), in file order, ignoring .if 0 and lines after .end.
 std::vector<std::string> analysisCards(const std::string& text) {
     std::vector<std::string> kinds;
-    for (const auto& line : activeNetlistLines(text)) {
+    for (const auto& line : activeCards(text)) {
         std::istringstream ls(line);
         std::string kw;
         ls >> kw;
@@ -203,7 +204,7 @@ std::vector<std::string> analysisCards(const std::string& text) {
 
 // True if any active line requests subsetting, printing, measuring, Fourier, .step, or .options savecurrents (disables raw-only streaming).
 bool hasKeepCard(const std::string& text) {
-    for (const auto& line : activeNetlistLines(text)) {
+    for (const auto& line : activeCards(text)) {
         std::istringstream ls(stripInlineComment(line));
         std::string kw;
         ls >> kw;
@@ -340,7 +341,7 @@ std::vector<OutputTable> noiseTables(const SimulationResponseDTO& r, const std::
     const auto& nz = r.extended.noise;
     // the input-referred density is a current's when the .noise card's input source is an I source
     bool currentIn = false;
-    for (const auto& line : activeNetlistLines(text)) {
+    for (const auto& line : activeCards(text)) {
         const std::string low = lowerStr(line);
         const size_t a = low.find_first_not_of(" \t");
         if (a == std::string::npos || low.compare(a, 6, ".noise") != 0) continue;
@@ -922,7 +923,9 @@ int main(int argc, char** argv) {
         for (const auto& n : names) out << n << "\n";
         return 0;
     }
+    std::vector<char> rawBuffer(1 << 20);  // (in a browser each write to a file is a call to another thread)
     std::ofstream rawFile;
+    rawFile.rdbuf()->pubsetbuf(rawBuffer.data(), (std::streamsize)rawBuffer.size());
     if (!rawPath.empty()) {
         rawFile.open(rawPath, std::ios::binary);
         if (!rawFile) { std::cerr << "treespice: cannot write " << rawPath << "\n"; return 1; }

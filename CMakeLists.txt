@@ -97,7 +97,8 @@ target_compile_definitions(acutesim_engine_objects PRIVATE
 
 # Tree levels factor on std::thread workers (math/contraction_solver.cpp). The
 # app defined this globally, so the standalone build silently ran serial.
-if(NOT EMSCRIPTEN)
+# (WebAssembly: only where the module is linked with threads and started with some, TREESPICE_WASM_THREADS)
+if(NOT EMSCRIPTEN OR TREESPICE_WASM_THREADS)
     find_package(Threads REQUIRED)
     target_compile_definitions(acutesim_engine_objects PRIVATE ACUTESIM_THREADS_ENABLED)
     target_link_libraries(acutesim_engine_objects PUBLIC Threads::Threads)
@@ -161,6 +162,8 @@ target_sources(acutesim_engine_objects PRIVATE
 
     # === Solvers ===
     ${CMAKE_CURRENT_SOURCE_DIR}/solvers/circuitsim_solver.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/solvers/fast_transient.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/solvers/fast_webgpu.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solvers/device_values.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solvers/fourier_analysis.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solvers/tf_analysis.cpp
@@ -178,6 +181,21 @@ target_sources(acutesim_engine_objects PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/osdi/osdi_device.cpp
 )
 target_link_libraries(acutesim_engine_objects PUBLIC ${CMAKE_DL_LIBS})  # dlopen for .osdi libraries
+
+# The fast transient (.options fast) on an Apple GPU: its kernel compiles at run time, from the header as a string
+if(APPLE)
+    enable_language(OBJCXX)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/solvers/fast_kernel.h)
+    file(READ ${CMAKE_CURRENT_SOURCE_DIR}/solvers/fast_kernel.h FAST_KERNEL_TEXT)
+    string(REPLACE "#pragma once" "" FAST_KERNEL_TEXT "${FAST_KERNEL_TEXT}")
+    file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/fast_kernel_text.h
+         CONTENT "static const char* const kKernelText = R\"MSL(${FAST_KERNEL_TEXT})MSL\";\n")
+    target_sources(acutesim_engine_objects PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/solvers/fast_metal.mm)
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/solvers/fast_metal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_include_directories(acutesim_engine_objects PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    target_compile_definitions(acutesim_engine_objects PRIVATE TREESPICE_METAL=1)
+    target_link_libraries(acutesim_engine_objects PUBLIC "-framework Metal" "-framework Foundation")
+endif()
 
 # ---------------------------------------------------------------------------
 # STATIC library wrapper
@@ -232,6 +250,7 @@ if(TREESPICE_STANDALONE)
         target_link_libraries(${t} PRIVATE acutesim_engine)
         add_test(NAME ${t} COMMAND ${t})
     endforeach()
+    target_compile_definitions(test_transient_session PRIVATE ACUTESIM_THREADS_ENABLED)  # (it takes the engine's worker threads from a run)
     # One contraction-solver solve for tests/refcheck/refcheck.py (checked against mpmath's exact solution)
     add_executable(solve_triplets tests/refcheck/solve_triplets.cpp)
     target_link_libraries(solve_triplets PRIVATE acutesim_engine)
@@ -245,6 +264,8 @@ if(TREESPICE_STANDALONE)
     # .alter deck splitter: cumulative overlays (param/device/analysis) -> analytic divider + RC checks
         add_test(NAME test_alter_check COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_alter_check.py
                  --treespice $<TARGET_FILE:treespice>)
+    # .options fast on the CPU and the GPU against the general path at a tight tolerance
+        add_test(NAME fast_check COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/fast_check.py --treespice $<TARGET_FILE:treespice>)
     endif()
 
     # Scale track: live heap per device after parse and the operating point (macOS malloc zones)

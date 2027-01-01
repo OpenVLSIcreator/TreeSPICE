@@ -79,6 +79,7 @@ public:
 
     const char *terminalName(uint32_t k) const { return setup_->model->d->nodes[k].name; }
     const char *moduleName() const { return setup_->model->d->name; }
+    const std::shared_ptr<const Setup> &setup() const { return setup_; }
     uint32_t terminals() const { return setup_->connected; }
     uint32_t numLocal() const { return setup_->numLocal; }   // terminals + internal nodes
     uint32_t numInternal() const { return setup_->numLocal - setup_->connected; }

@@ -17,6 +17,10 @@
 #ifdef __APPLE__
 #include <sys/sysctl.h>
 #endif
+#ifdef __EMSCRIPTEN__
+#include <emscripten/threading.h>
+#include <cstdint>
+#endif
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
 #include <immintrin.h>
 #elif defined(_MSC_VER) && defined(_M_ARM64)
@@ -51,6 +55,10 @@ public:
         int perf = 0; size_t len = sizeof perf;
         if (sysctlbyname("hw.perflevel0.physicalcpu", &perf, &len, nullptr, 0) == 0 && perf > 0) hw = (unsigned)perf;
         else if (sysctlbyname("hw.physicalcpu", &perf, &len, nullptr, 0) == 0 && perf > 0) hw = (unsigned)perf;
+#endif
+#ifdef __EMSCRIPTEN__
+        // a page cannot tell its slow cores and has threads of its own; and one pool serves every run of the module, whatever the first one asks for
+        return (int)std::min(8u, (2 * hw + 2) / 3);
 #endif
         if (const char* t = std::getenv("TREESPICE_THREADS"))  // e.g. 1 to compare with serial solvers
             hw = (unsigned)std::max(1, std::atoi(t));
@@ -132,9 +140,18 @@ private:
         if (barArrived_.fetch_add(1, std::memory_order_acq_rel) + 1 == numThreads_) {
             barArrived_.store(0, std::memory_order_relaxed);
             barPhase_.store(phase + 1, std::memory_order_release);
+#ifdef __EMSCRIPTEN__
+            emscripten_futex_wake(&barPhase_, 1 << 30);
+#endif
         } else {
             for (int spin = 0; barPhase_.load(std::memory_order_acquire) == phase; ++spin)
-                if (spin >= 2000) std::this_thread::yield();
+                if (spin >= 2000) {
+#ifdef __EMSCRIPTEN__  // WebAssembly has no yield: sleep, or a busy machine gives each wait a whole time slice
+                    emscripten_futex_wait(&barPhase_, (uint32_t)phase, 10.0);
+#else
+                    std::this_thread::yield();
+#endif
+                }
         }
     }
     void loop(int tid) {

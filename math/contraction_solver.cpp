@@ -563,6 +563,7 @@ namespace {
 // |a_rk| over ALL rows of the front (MUMPS uses the same default, 0.01).
 constexpr double kPivotThreshold = 0.01;
 constexpr int kMaxDelayed = 8;     // rows a front may delay to its parent (see the factor loop)
+constexpr size_t kMaxSiblingDelays = 64;  // a parent with more children takes no delayed rows
 constexpr int kPanelSize = 32;     // pivots buffered before a blocked trailing update
 constexpr int kBlockMinDim = 48;   // fronts smaller than this stay on the unblocked loop
 constexpr int kInnerParDim = 384;  // fronts at least this wide run one at a time with workers inside
@@ -1333,6 +1334,11 @@ SolverResult solve(const Csr_matrix& A, const std::vector<double>& b, const Cont
                         std::tie(pr, pc) = maxEntryPivot(k);
                         if (pc < 0) { ff.singular = true; break; }
                     }
+                    // Nor from many siblings into one parent: 1e4 inverter chains on one input
+                    // and one rail each delayed a single pivot into a 1e4-wide dense root.
+                    // ponytail: refinement carries the weak pivot; a zero one is still delayed
+                    if (pc < 0 && fr.parent >= 0 && plan.fronts[fr.parent].children.size() > kMaxSiblingDelays)
+                        std::tie(pr, pc) = maxEntryPivot(k);
                     if (pc < 0) break;  // delay the remaining rows/columns to the parent
                     if (pc != k) {
                         for (int r = 0; r < m; ++r) std::swap(M[(size_t)r * m + k], M[(size_t)r * m + pc]);

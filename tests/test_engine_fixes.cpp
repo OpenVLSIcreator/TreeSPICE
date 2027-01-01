@@ -611,6 +611,21 @@ int main() {
                   std::to_string(s.stats.converged) + ", source stepping " + std::to_string(s.stats.sourceSteppingUsed) + ")");
     }
 
+    // One model card is worked out once for the devices that share it: but for one at a temperature of its own, and
+    // each device's own length against LD; the given geometry with .option scale
+    {
+        const std::string head = "* shared card\n.option scale=1e-6\nVD d 0 1\nM1 d d 0 0 N w=2 l=1 ad=3\nM2 d d 0 0 N w=2 l=1 ad=3\n",
+                          tail = "\n.model N nmos level=1 vto=0.4 kp=200u ld=0.1u tox=10n\n.op\n.end\n";
+        const auto p = SPICEParser().parse(head + "M3 d d 0 0 N w=2 l=1 ad=3 temp=100" + tail);
+        const auto& m = p.netlist.globalBlock.mosfets;
+        check(p.success && m.size() == 3 && m[1].card.resolved && m[1].card.kp == m[0].card.kp && m[1].card.vto == m[0].card.vto &&
+                  m[2].card.kp < 0.8 * m[0].card.kp && m[2].card.vt > m[0].card.vt && near(m[1].geo.ad, 3e-12, 1e-20) &&
+                  m[1].given.size() == 3 && near(m[1].given.at("W"), 2e-6, 1e-14),
+              "MOS cards: shared by devices, apart at another temperature");
+        const auto q = SPICEParser().parse(head + "M3 d d 0 0 N w=2 l=0.15" + tail);
+        check(!q.success && q.errorMessage.find("M3: effective L") != std::string::npos, "MOS cards: each device's length is checked (" + q.errorMessage + ")");
+    }
+
     // MOS limiting, ngspice devsup.c by hand: DEVfetlim stops a turn-on at vto + 0.5 and a middle-region rise at
     // vto + 4, a turn-off from far above at vto + 2; DEVlimvds caps a rise at 4 V (3 vold + 2 above 3.5 V), a fall at
     // -0.5 V (2 V from above 3.5 V)

@@ -270,6 +270,11 @@ static void nameColumns(SimulationResponseDTO& r, const SPICEParseResult& parsed
     r.branchNames = std::move(bn);
 }
 
+#if defined(__EMSCRIPTEN__) && defined(ACUTESIM_THREADS_ENABLED)
+// The pool's threads are taken as the module starts: one made in the middle of a run may wait for ever for the page's event loop
+static const bool poolStarted = WorkerPool::get().parallel();
+#endif
+
 // ── Helper: select CircuitSim ExecutionMode ────────────────────────────────
 static CircuitSim::ExecutionMode selectExecMode(PrecisionMode prec) {
     auto& gpu = GPUContextManager::instance();
@@ -878,8 +883,7 @@ SimulationResponseDTO SessionImpl::dispatch_tran_internal(const SimulationReques
     }
     const size_t fullNodes = (size_t)netlist.numGlobalNodes, fullBranches = sim.branchNames(netlist).size();
     std::unique_ptr<DeviceColumns> device;  // at the first point: the bias is what says whether a name is there
-    const std::string err = sim.runTransient(
-        netlist, dt, stopTime, uic, [&](const SolverStep& step) {
+    const auto onPoint = [&](const SolverStep& step) {
             if (status_.load() == JobStatus::Cancelled) return false;
             WaveformDataPoint pt;
             pt.timeS        = step.time;
@@ -894,7 +898,16 @@ SimulationResponseDTO SessionImpl::dispatch_tran_internal(const SimulationReques
             cb.onTimeStep(step.time, stopTime);
             ++stepIdx;
             return true;
-        });
+        };
+    std::string err, fast, notFast;
+    if (netlist.environment.fast) {
+        const bool device = std::any_of(parsed.outputs.begin(), parsed.outputs.end(), [](const auto& o) {
+            return std::any_of(o.specs.begin(), o.specs.end(), [](const std::string& x) { return x.find('@') != std::string::npos; }); });
+        if (device || parsed.saveCurrents) notFast = "device values are saved";
+        else try { err = sim.fastTransient(netlist, dt, stopTime, uic, precision_ != PrecisionMode::Native_F64, kept.all ? nullptr : &kept.nodes, kept.all ? nullptr : &kept.branches, onPoint, fast, notFast); } catch (const std::exception& e) { err = e.what(); }  // (a GPU lost on the way, no memory for the samples)
+        if (!notFast.empty()) std::cerr << "Warning: .options fast: " << notFast << "; the general solver ran\n";
+    }
+    if (!netlist.environment.fast || !notFast.empty()) err = sim.runTransient(netlist, dt, stopTime, uic, onPoint);
     result.converged   = err.empty();
     result.errorDetail = device && !device->error.empty() ? device->error : err;
     if (device) result.deviceNames = device->names;
@@ -903,7 +916,7 @@ SimulationResponseDTO SessionImpl::dispatch_tran_internal(const SimulationReques
     result.analysisType = AnalysisTypeDTO::TRANSIENT;
     result.scaleName = "time";
     nameColumns(result, parsed, sim);
-    result.backend = backendOf(sim, precision_);
+    result.backend = fast.empty() ? backendOf(sim, precision_) : fast;
     if (const auto* d = sim.digital()) {
         result.digitalNodes = d->net().nodes;
         for (const auto& c : d->log()) result.digitalEvents.push_back({c.t, c.node, xspice::text(c.v)});

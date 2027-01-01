@@ -16,6 +16,9 @@ Schur complements (superposition at the shared boundary). Panel-blocked FP64 eli
 opt-in SME2 via `TREESPICE_KERNEL=sme2`); an experimental FP32 GPU front LU (Dawn/WebGPU) is available behind
 `-DTREESPICE_GPU=ON`. `.options hier` simulates very large repeated arrays through hierarchy (`docs/scale-s3.md`).
 
+`.options fast` runs transients of large transistor circuits without a global matrix, on an Apple GPU (Metal) or every CPU
+core: 200,000 switching BSIM4 transistors in 0.6 s, a RISC-V system from its layout in 22 s for 400 ns (`docs/fast.md`).
+
 ## Capabilities
 
 - **Analyses:** `.op`, `.dc`, `.tran` (trapezoidal / variable-step Gear 2), `.ac`, `.noise`, `.sens`, `.tf`, `.pz`,
@@ -58,6 +61,7 @@ Public API: `engine_api/` (`ISimulationEngine`, `SimulationSession`).
 
 ## Documentation
 
+- `docs/fast.md`: the fast transient, its accuracy and its limits.
 - [Public Benchmark Suite (28 circuits vs ngspice-47 KLU)](bench/public_suite/README.md)
 - [Graduate Solver Course (Math & Code Deep-Dive)](docs/graduate-solver-course.md)
 - [Datasets & OSDI Model Setup](docs/datasets.md)
