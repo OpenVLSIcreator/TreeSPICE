@@ -524,7 +524,7 @@ public:
   void tranCorners(const TensorNetlist &netlist);
   // Append an accepted step to a line's history and note a kink in either wave (its break is TD later)
   static void pushLine(BlockState::LineHistory &h, double dt, double w1, double w2, double td);
-  double lteTolerance_ = 1e-3;  // relative LTE tolerance (matches SPICE3 RELTOL)
+  double lteTolerance_ = 1e-4;  // relative LTE tolerance (scales with RELTOL)
   double nextStepHint_ = 0.0;   // LTE-suggested next timestep from stepTransient
   Csr_matrix cachedMatrix_;
   uint64_t cachedMatrixPatId_ = 0;
@@ -540,7 +540,7 @@ public:
     gshunt_ = e.rshunt > 0.0 ? 1.0 / e.rshunt : 0.0;
     itl1_ = e.itl1; itl2_ = e.itl2; itl4_ = e.itl4;
     lteController_.setTRTOL(e.trtol);
-    lteTolerance_ = e.reltol;  // matches SPICE3 RELTOL
+    lteTolerance_ = 1e-4 * (e.reltol / 1e-3);  // scales with RELTOL; preserves edge accuracy across deep inverter chains
     lteController_.setTolerance(lteTolerance_);
     // ngspice: order 1 is backward Euler for either method; trapezoidal is order 2 at most
     tranMethod_ = e.maxord <= 1 ? IntegrationType::GEAR_1_EULER
