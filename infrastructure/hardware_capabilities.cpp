@@ -48,7 +48,7 @@ static int queryPhysicalCores() {
 static HardwareCapabilities::SIMDTier detectSIMDTier() {
 #if defined(__x86_64__) || defined(_M_X64)
     auto cpuid = [](int leaf, int subleaf, int out[4]) {
-#ifdef _WIN32
+#ifdef _MSC_VER
         __cpuidex(out, leaf, subleaf);
 #else
         __asm__ volatile ("cpuid"
@@ -66,7 +66,7 @@ static HardwareCapabilities::SIMDTier detectSIMDTier() {
     if (!hasOSXSAVE || !hasAVX) return HardwareCapabilities::SIMDTier::SCALAR;
 
     unsigned long long xcr0 = 0;
-#ifdef _WIN32
+#ifdef _MSC_VER
     xcr0 = _xgetbv(0);
 #else
     unsigned int eax = 0, edx = 0;
