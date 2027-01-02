@@ -177,17 +177,91 @@ int main() {
         check(!r.converged || !std::isfinite(r.finalResidual) || r.finalResidual > 1e-3, "singular matrix not reported as solved", r.finalResidual);
     }
 
-    {   // refineAbove: at a Newton iteration's 1e-12 a first solve at 1e-14 is left as it is (the default's 4 eps
-        // refines it), and one at 1e-7 is still refined to within the bound
+    {   // refineAbove: at a Newton iteration's 1e-12 a first solve around 1e-14 is left as it is (the default's 4 eps
+        // refines it), and one around 1e-8 is still refined to within the bound. Both systems are constructed
+        // deterministically (no std::uniform_*_distribution) so the initial backward errors are identical across STLs.
         const double eps = std::numeric_limits<double>::epsilon();
-        auto run = [&](int n, unsigned seed, double above) {
-            const auto A = circuit(n, seed);
-            const auto b = rhsFor(A.rows, 5);
-            const auto r = solveContraction(A, b, planContraction(A), 2, nullptr, false, above);
+        auto makeTwoFront = [](const Csr_matrix& A, int pChild) {
+            const int n = A.rows;
+            ContractionPlan plan;
+            plan.n = n;
+            plan.rowPtr = A.row_pointer;
+            plan.colIdx = A.col_indices;
+            plan.rowOfVar.resize(n);
+            std::iota(plan.rowOfVar.begin(), plan.rowOfVar.end(), 0);
+            ContractionFront child, parent;
+            child.pivots.resize(pChild);
+            std::iota(child.pivots.begin(), child.pivots.end(), 0);
+            child.boundary.resize(n - pChild);
+            std::iota(child.boundary.begin(), child.boundary.end(), pChild);
+            child.parent = 1;
+            parent.pivots = child.boundary;
+            parent.children = {0};
+            parent.childMap.emplace_back();
+            for (int i = 0; i < n - pChild; ++i) parent.childMap[0].push_back(i);
+            for (int r = 0; r < n; ++r) {
+                for (int k = A.row_pointer[r]; k < A.row_pointer[r + 1]; ++k) {
+                    const int c = A.col_indices[k];
+                    auto& dst = (r < pChild || c < pChild) ? child : parent;
+                    const int off = (r < pChild || c < pChild) ? 0 : pChild;
+                    dst.assembleK.push_back(k);
+                    dst.assembleRow.push_back(r - off);
+                    dst.assembleCol.push_back(c - off);
+                }
+            }
+            plan.fronts.push_back(std::move(child));
+            plan.fronts.push_back(std::move(parent));
+            plan.levels = {{0}, {1}};
+            return plan;
+        };
+        auto runSys = [&](const Csr_matrix& A, const std::vector<double>& b, const ContractionPlan& plan, int steps, double above) {
+            const auto r = solveContraction(A, b, plan, steps, nullptr, false, above);
             return std::make_pair(r.iterations, r.converged ? backwardError(A, r.solution, b) : 1.0);
         };
-        const auto noise = run(200, 3, 1e-12), polished = run(200, 3, 4.0 * eps), poor = run(1000, 1, 1e-12);
-        check(noise.first == 1 && noise.second <= 1e-12 && polished.first == 2 && polished.second <= 4.0 * eps &&
+        // Mild pivot growth (~100x via accepted threshold pivot 0.011 >= 0.01) with boundary cancellation:
+        // |L||U||x| / (|A||x| + |b|) ~ 100 -> unrefined w0 ~ 1e-14 in (4*eps, 1e-12].
+        std::map<std::pair<int, int>, double> eNoise{
+            {{0, 0}, 0.011}, {{0, 1}, 1.0}, {{0, 2}, 1.0},
+            {{1, 0}, 1.0},   {{1, 1}, 1.7}, {{1, 2}, 0.3},
+            {{2, 0}, 0.9},   {{2, 1}, 0.4}, {{2, 2}, 2.1}};
+        const auto aNoise = toCsr(3, eNoise);
+        const std::vector<double> xNoise{0.01, 1.0, -1.0};
+        std::vector<double> bNoise(3, 0.0);
+        matrixMultiplication(aNoise, xNoise.data(), bNoise.data());
+        const auto pNoise = makeTwoFront(aNoise, 1);
+        const auto baseNoise = runSys(aNoise, bNoise, pNoise, 0, 1e-12);
+        const auto noise = runSys(aNoise, bNoise, pNoise, 2, 1e-12);
+        const auto polished = runSys(aNoise, bNoise, pNoise, 2, 4.0 * eps);
+
+        // Severe pivot growth (~1e8 via boundary veto past kMaxDelayed=8) with boundary cancellation:
+        // unrefined w0 ~ 1e-8 > 1e-12, refined <= 1e-12.
+        const int pPoor = 10, nPoor = 12;
+        std::map<std::pair<int, int>, double> ePoor;
+        for (int i = 0; i < pPoor; ++i) {
+            ePoor[{i, i}] = 1e-2;
+            const int br = pPoor + (i % 2);
+            ePoor[{br, i}] = 1e6;
+            ePoor[{i, pPoor}] = 1.0;
+            ePoor[{i, pPoor + 1}] = 1.0;
+        }
+        ePoor[{pPoor, pPoor}] = 5.0;
+        ePoor[{pPoor, pPoor + 1}] = 0.3;
+        ePoor[{pPoor + 1, pPoor}] = 0.4;
+        ePoor[{pPoor + 1, pPoor + 1}] = 5.0;
+        const auto aPoor = toCsr(nPoor, ePoor);
+        std::vector<double> xPoor(nPoor, 1e-6);
+        xPoor[pPoor] = 1.0;
+        xPoor[pPoor + 1] = -1.0;
+        std::vector<double> bPoor(nPoor, 0.0);
+        matrixMultiplication(aPoor, xPoor.data(), bPoor.data());
+        const auto pPoorPlan = makeTwoFront(aPoor, pPoor);
+        const auto basePoor = runSys(aPoor, bPoor, pPoorPlan, 0, 1e-12);
+        const auto poor = runSys(aPoor, bPoor, pPoorPlan, 2, 1e-12);
+
+        check(baseNoise.second > 4.0 * eps && baseNoise.second <= 1e-12 &&
+                  noise.first == 1 && noise.second <= 1e-12 &&
+                  polished.first >= 2 && polished.second <= 4.0 * eps &&
+                  basePoor.second > 1e-12 &&
                   poor.first > 1 && poor.second <= 1e-12,
               "refineAbove: noise left alone, a poor solve still refined", poor.second);
     }

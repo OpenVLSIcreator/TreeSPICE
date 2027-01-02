@@ -42,11 +42,13 @@ opvars() {
       "        QG = qgate; QD = qdrn; QB = qbulk; QS = -(qgate + qdrn + qbulk);\n        " .
       $d->("CG", "qgate") . $d->("CD", "qdrn") . $d->("CB", "qbulk") .
       join(" ", map { "CS$_ = -(CG$_ + CD$_ + CB$_);" } qw(G D S B)) . "\n        ";
+    s/\r\n/\n/g;
     s/^(\s*electrical d, ?g, ?s, ?b[^;]*;\n)/$1$decl/m or die "$p: opvar declaration no longer applies\n";
     s/(Vdsat = \(T1 - T3\) \/ T0;\s*end\b)/$1\n        VTH = Vth; VDSAT = Vdsat;/ or die "$p: vth, vdsat no longer apply\n";
     s/(if \(${p}mode > 0\) begin\s+if \(${p}\w*nqsMod == 0\) begin)/$at$1/ or die "$p: opvars no longer apply\n"'
 }
-perl -0pe 's/(if \(!BSIM4wk1Given\)\s*BSIM4wk1 = 0\.0;\s*)if \(!BSIM4wk1Given\)\s*BSIM4wk1 = 0\.0;/$1if (!BSIM4wk2Given) BSIM4wk2 = 0.0;\n            if (!BSIM4wgamma1Given) BSIM4wgamma1 = 0.0;/ or die "bsim4.va: wk2 default patch no longer applies\n";
+perl -0pe 's/\r\n/\n/g;
+           s/(if \(!BSIM4wk1Given\)\s*BSIM4wk1 = 0\.0;\s*)if \(!BSIM4wk1Given\)\s*BSIM4wk1 = 0\.0;/$1if (!BSIM4wk2Given) BSIM4wk2 = 0.0;\n            if (!BSIM4wgamma1Given) BSIM4wgamma1 = 0.0;/ or die "bsim4.va: wk2 default patch no longer applies\n";
            s/`define DEFAULT_TNOM 25\b/`define DEFAULT_TNOM 27/ or die "bsim4.va: TNOM patch no longer applies\n";
            s/(if\(BSIM4mode < 0\) begin\s*cdrain = - cdrain;)/$1 T0 = Igcs; Igcs = Igcd; Igcd = T0;/ or die "bsim4.va: exchanged gate current patch no longer applies\n";
            s/\((vb[sd]_jct) == 0\.0\)/($1 == 0.0 \&\& 0)/g == 2 or die "bsim4.va: junction charge patch no longer applies\n";
@@ -64,11 +66,11 @@ perl -0pe 's/(if \(!BSIM4wk1Given\)\s*BSIM4wk1 = 0\.0;\s*)if \(!BSIM4wk1Given\)\
 if [ -n "${BSIMCMG107_DIR:-}" ]; then
   mkdir "$tmp/cmg107"
   cp "$BSIMCMG107_DIR"/*.va "$BSIMCMG107_DIR"/*.include "$tmp/cmg107/"
-  perl -pi -e 's/^(parameter real EOTACC\s*=\s*EOT from )\[0\.1n:inf\)/$1\[1e-10:inf)/ and $n++; END { $n or die "bsimcmg 107: EOTACC bound patch no longer applies\n" }' \
+  perl -pi -e 's/\r\n/\n/g; s/^(parameter real EOTACC\s*=\s*EOT from )\[0\.1n:inf\)/$1\[1e-10:inf)/ and $n++; END { $n or die "bsimcmg 107: EOTACC bound patch no longer applies\n" }' \
     "$tmp/cmg107/bsimcmg_body.include"
-  perl -0pi -e 's/^module bsimcmg\(d, g, s, e\) `attr\([^\n]*\);$/module bsimcmg(d, g, s, e);/m or die "bsimcmg 107: module patch no longer applies\n"' \
+  perl -0pi -e 's/\r\n/\n/g; s/^module bsimcmg\(d, g, s, e\) `attr\([^\n]*\);$/module bsimcmg(d, g, s, e);/m or die "bsimcmg 107: module patch no longer applies\n"' \
     "$tmp/cmg107/bsimcmg_main.va"
-  perl -pi -e 'if (/^(\s*)((?:parameter|localparam|real|integer|aliasparam)\b.*?)\s*`attr\((.*)\)\s*;(.*)$/) {
+  perl -pi -e 's/\r\n/\n/g; if (/^(\s*)((?:parameter|localparam|real|integer|aliasparam)\b.*?)\s*`attr\((.*)\)\s*;(.*)$/) {
                  my ($i, $d, $a, $t) = ($1, $2, $3, $4);
                  if ((() = /`attr\(/g) == 1) { $a =~ s/"\s+(\w+\s*=)/", $1/g; $_ = "$i(* $a *) $d;$t\n" } }' \
     "$tmp/cmg107"/*.include "$tmp/cmg107"/*.va
@@ -84,12 +86,12 @@ fi
 # (for the QG/CGG outputs) and then stamps ddt(qgate) from gate to body, beside its own gate-drain and gate-source
 # overlap branches: the overlap capacitance counted twice and pumped into a floating body (native
 # b4soild.c loads only the intrinsic charge there). Gate to body takes the intrinsic qgi:
-perl -0pe 's/I\(gi,b\)\s*<\+\s*B4SOItype \* ddt\(qgate\);/I(gi,b)  <+ B4SOItype * ddt(qgi);/ or die "bsimsoi.va: qgate patch no longer applies\n"' \
+perl -0pe 's/\r\n/\n/g; s/I\(gi,b\)\s*<\+\s*B4SOItype \* ddt\(qgate\);/I(gi,b)  <+ B4SOItype * ddt(qgi);/ or die "bsimsoi.va: qgate patch no longer applies\n"' \
   "$OPENVAF_DIR/integration_tests/BSIMSOI/bsimsoi.va" > "$tmp/bsimsoi.va"
 "$OPENVAF" "$tmp/bsimsoi.va" -o "$out/bsimsoi.osdi"
 # EKV 2.6 has no native ngspice model: ngspice runs it through OSDI only. ekv.va defaults TNOM to 25 C
 # (ngspice: 27), and declares L, W, M, NS, AS, AD, PS and PD as model parameters, so an instance cannot give them.
-perl -0pe 's/`define DEFAULT_TNOM 25\b/`define DEFAULT_TNOM 27/ or die "ekv.va: TNOM patch no longer applies\n";
+perl -0pe 's/\r\n/\n/g; s/`define DEFAULT_TNOM 25\b/`define DEFAULT_TNOM 27/ or die "ekv.va: TNOM patch no longer applies\n";
            s/^(\s*)parameter real (L|W|M|NS|AS|AD|PS|PD) =/$1(* type="instance" *) parameter real $2 =/mg == 8 or die "ekv.va: instance patch no longer applies\n"' \
   "$OPENVAF_DIR/integration_tests/EKV/ekv.va" > "$tmp/ekv.va"
 "$OPENVAF" "$tmp/ekv.va" -o "$out/ekv.osdi"
@@ -108,7 +110,7 @@ done
 #  - Leff / Weff drop XL / XW (b3temp.c: L + XL - 2 dL), and the dL power laws use the drawn L, W;
 #  - the channel thermal noise (NOIMOD 1, 3) uses hand-written Gm / Gds / Gmb whose "not calculated" terms are
 #    zero (it came out 0.75 x native amplitude); ddx() of Ids gives the exact derivatives.
-perl -0pe 's/`define DEFAULT_TNOM 25\b/`define DEFAULT_TNOM 27/ or die "bsim3.va: TNOM patch no longer applies\n";
+perl -0pe 's/\r\n/\n/g; s/`define DEFAULT_TNOM 25\b/`define DEFAULT_TNOM 27/ or die "bsim3.va: TNOM patch no longer applies\n";
            s/BSIM3xpart=1\.0;/BSIM3xpart=0.0;/ or die "bsim3.va: XPART patch no longer applies\n";
            s/(qgdo = [^;]*;)/($x=$1) =~ s{local_cgdo}{BSIM3cgdo}g; $x/ge;
            s/(qgso = [^;]*;)/($x=$1) =~ s{local_cgso}{BSIM3cgso}g; $x/ge;

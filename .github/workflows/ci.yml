@@ -26,7 +26,7 @@ jobs:
         include:
           - { name: linux-x86_64, os: ubuntu-24.04, openvaf: linux-x86_64.tar.gz }
           - { name: windows-x86_64, os: windows-2022, openvaf: windows-x86_64-ucrt.zip }
-          - { name: macos-arm64, os: macos-14, openvaf: macos-aarch64.tar.gz }
+          - { name: macos-arm64, os: macos-15, openvaf: macos-aarch64.tar.gz }
     env:
       NGSPICE_VERSION: "47"
       OPENVAF_VERSION: v24.0.2mob
@@ -90,7 +90,7 @@ jobs:
           case "${{ matrix.openvaf }}" in *.zip) 7z x -y pkg > /dev/null ;; *) tar xzf pkg ;; esac
           exe="$(find "$PWD" -type f \( -name openvaf-r -o -name openvaf-r.exe \) | head -1)"
           chmod +x "$exe"
-          git clone -q --filter=blob:none --no-checkout https://github.com/arpadbuermen/OpenVAF.git src
+          git clone -q -c core.autocrlf=false --filter=blob:none --no-checkout https://github.com/arpadbuermen/OpenVAF.git src
           (cd src && git sparse-checkout set integration_tests && git checkout -q "$OPENVAF_SRC_REF")
           cd "$GITHUB_WORKSPACE"
           OPENVAF="$exe" OPENVAF_DIR="$RUNNER_TEMP/openvaf/src" sh tests/build_osdi.sh
