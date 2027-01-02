@@ -56,7 +56,8 @@ int main(int argc, char** argv) {
     SimulationRequestDTO req;
     req.source.payload = ss.str();
     const std::string& path = pos[0];
-    req.source.baseDir = path.find('/') == std::string::npos ? "" : path.substr(0, path.rfind('/'));
+    const size_t sep = path.find_last_of("/\\");
+    req.source.baseDir = sep == std::string::npos ? "" : path.substr(0, sep);
     // The harness runs a copy of the netlist; TREESPICE_BASEDIR points .include/.lib at the original directory.
     if (const char* d = std::getenv("TREESPICE_BASEDIR")) req.source.baseDir = d;
     EngineCallbacks cb;

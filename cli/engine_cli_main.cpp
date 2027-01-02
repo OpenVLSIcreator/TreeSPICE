@@ -223,7 +223,7 @@ bool hasKeepCard(const std::string& text) {
 
 std::string derivedPath(const std::string& base, const std::string& suffix) {
     if (suffix.empty()) return base;
-    const size_t slash = base.find_last_of('/');
+    const size_t slash = base.find_last_of("/\\");
     const size_t dot = base.find_last_of('.');
     if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) {
         return base.substr(0, dot) + "_" + suffix + base.substr(dot);
@@ -956,7 +956,8 @@ int main(int argc, char** argv) {
         const bool hasKeep = hasKeepCard(an.deck);
         an.req.source.payload = an.deck;
         an.req.dc.none = (an.kind == "op");  // beside a .dc (or with --op), still compute the operating point
-        an.req.source.baseDir = netlistPath.find('/') == std::string::npos ? "" : netlistPath.substr(0, netlistPath.rfind('/'));
+        const size_t sep = netlistPath.find_last_of("/\\");
+        an.req.source.baseDir = sep == std::string::npos ? "" : netlistPath.substr(0, sep);
         if (an.kind == "tran" && overrides.empty()) an.req.transient.stepSizeS = an.req.transient.stopTimeS = 0;  // the .tran card
         auto session = engine->createSession();
         EngineCallbacks cb;

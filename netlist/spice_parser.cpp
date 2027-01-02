@@ -718,7 +718,10 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                 incLine = n;
                 std::string path = m[1];
                 if (path.front() == '"') path = path.substr(1, path.size() - 2);
-                std::ifstream in(path.empty() || path[0] == '/' || baseDir.empty() ? path : baseDir + "/" + path);
+                const auto resolved = (path.empty() || std::filesystem::path(path).is_absolute() || baseDir.empty())
+                                          ? std::filesystem::path(path)
+                                          : (std::filesystem::path(baseDir) / path);
+                std::ifstream in(resolved);
                 if (!in) throw std::runtime_error(".options draws: cannot open " + path);
                 for (double x; in >> x;) given.push_back(x);
                 if (!in.eof()) throw std::runtime_error(".options draws: " + path + " holds something that is no number, after " + std::to_string(given.size()) + " of them");
