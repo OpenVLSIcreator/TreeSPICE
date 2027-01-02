@@ -566,7 +566,7 @@ std::vector<std::pair<int, std::string>> SPICEParser::expandIncludes(
         if (f[1].empty() || (inc && !f[2].empty()) || !f[3].empty())
             throw std::runtime_error(inc ? ".include takes one file" : ".lib takes a file and a section");
         const std::string file = unquote(f[1]);
-        const std::string path = file[0] == '/' || dir.empty() ? file : dir + "/" + file;
+        const std::string path = std::filesystem::path(file).is_absolute() || dir.empty() ? file : dir + "/" + file;  // (D:\\a too, on Windows)
         std::ifstream in(path);
         if (!in || !std::filesystem::is_regular_file(path)) throw std::runtime_error(f[0] + ": cannot open '" + path + "'");
         std::stringstream buf;
